@@ -40,6 +40,9 @@ public sealed partial class ModCardViewModel : BaseActivatableViewModel
 
 	public string Name { get; }
 
+	/// <summary>The mod's feed name (<see cref="ModFeedData.Name"/>), its identity, unlike the localized <see cref="Name"/>.</summary>
+	internal string ModName => _mod.Name;
+
 	[ObservableProperty]
 	public partial bool IsAvailable { get; private set; }
 

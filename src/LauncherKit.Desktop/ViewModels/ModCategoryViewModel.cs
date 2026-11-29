@@ -3,6 +3,7 @@ using LauncherKit.Desktop.Extensions;
 using LauncherKit.Desktop.Services;
 using CommunityToolkit.Mvvm.Input;
 using LauncherKit.Infrastructure;
+using NuGet.Versioning;
 using R3;
 using LauncherKit.Core.AppTasks;
 using LauncherKit.Core.Feed;
@@ -14,7 +15,8 @@ namespace LauncherKit.Desktop.ViewModels;
 
 /// <summary>
 /// A section of mod cards for one feed category, loaded while activated. A mod without a version supporting the installed
-/// modpack is shown unavailable, unless it is discontinued, in which case it is hidden.
+/// modpack is shown unavailable, unless it is discontinued, or all its versions need a newer modpack and it is not
+/// installed (an installed one stays until it is removed); such mods are hidden.
 /// </summary>
 public partial class ModCategoryViewModel : BaseActivatableViewModel
 {
@@ -61,6 +63,14 @@ public partial class ModCategoryViewModel : BaseActivatableViewModel
 				.ObserveOnUi(dispatcher)
 				.SubscribeAwait((_, ct) => UpdateMods(ct))
 				.AddTo(d);
+			_installations.Changes.ObserveOnUi(dispatcher)
+				.Subscribe(change =>
+				{
+					if (change is InstallationChange.Finished { Installation: QueuedInstallation.ModUninstall(var mod) }
+					    && mod.CategoryId == _category.Id && !IsShown(mod, _modpackVersionProvider.InstalledModpackVersion))
+						Mods = Mods.Where(x => x.ModName != mod.Name).ToArray();
+				})
+				.AddTo(d);
 		});
 	}
 
@@ -72,9 +82,14 @@ public partial class ModCategoryViewModel : BaseActivatableViewModel
 			.Where(x => x.CategoryId == _category.Id)
 			.ToArray();
 		Mods = categoryMods
-			.Where(x => x.IsOfferedFor(modpackVersion))
+			.Where(x => IsShown(x, modpackVersion))
 			.Select(x => new ModCardViewModel(x, _category, categoryMods, _installations, _modpackVersionProvider,
 				_feedUtils, _dispatcher))
 			.ToArray();
 	}
+
+	private bool IsShown(ModFeedData mod, NuGetVersion? modpackVersion) =>
+		mod.IsOfferedFor(modpackVersion)
+		&& (modpackVersion == null || !mod.RequiresNewerModpackThan(modpackVersion)
+			|| _installations.GetModInstallState(mod).IsInstalled);
 }
