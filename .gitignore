@@ -18,3 +18,4 @@ __pycache__/
 # Sample launcher fixtures and sandbox (samples/SampleLauncher/scripts)
 /samples/SampleLauncher/scripts/Mock/
 /samples/SampleLauncher/scripts/Sandbox/
+.nuke/temp

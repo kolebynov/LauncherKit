@@ -5,9 +5,10 @@ setup, a feed-backed Home and one real download through the kit task queue and D
 development automation. It does not install or update a modpack, start the game, collect logs or build an installer.
 Real consumers still own those flows (see [dev automation](dev-automation.md)).
 
-The sample is not part of `LauncherKit.sln`: the kit solution builds and tests without it and without its generated
-files. It references kit projects and `msbuild/LauncherKit.Product.props` by relative path and takes the root
-`Directory.Build.props` and `Directory.Packages.props` settings.
+`SampleLauncher.App` is in `LauncherKit.sln` (`samples` folder); kit projects and tests never reference it or its
+generated files. It references kit projects and `msbuild/LauncherKit.Product.props` by relative path and takes the root
+`Directory.Build.props` and `Directory.Packages.props` settings. The kit's NUKE build AOT-publishes it
+(`.\build.ps1 PublishLauncher`) to `out/publish/Launcher`.
 
 ## Layout
 
