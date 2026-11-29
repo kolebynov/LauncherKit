@@ -42,6 +42,27 @@ public sealed class ModFeedData
 		Items.Where(x => x.SupportedModpackVersion.Satisfies(modpackVersion)).MaxBy(x => x.Version);
 
 	/// <summary>
+	/// Whether every version of the mod supports only modpack versions above <paramref name="modpackVersion"/>, so the mod
+	/// will not get a version for it; <see langword="false"/> for a mod without versions.
+	/// </summary>
+	public bool RequiresNewerModpackThan(NuGetVersion modpackVersion)
+	{
+		if (Items.Count == 0)
+			return false;
+		for (var i = 0; i < Items.Count; i++)
+		{
+			var range = Items[i].SupportedModpackVersion;
+			if (!range.HasLowerBound)
+				return false;
+			var comparison = VersionComparer.Default.Compare(range.MinVersion, modpackVersion);
+			if (comparison < 0 || (comparison == 0 && range.IsMinInclusive))
+				return false;
+		}
+
+		return true;
+	}
+
+	/// <summary>
 	/// Whether the mod is shown for <paramref name="modpackVersion"/> (<see langword="null"/> when the modpack is not
 	/// installed): a discontinued mod only while one of its versions supports it.
 	/// </summary>

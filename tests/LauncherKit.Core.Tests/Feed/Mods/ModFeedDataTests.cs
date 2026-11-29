@@ -39,6 +39,28 @@ public sealed class ModFeedDataTests
 		Assert.That(result?.Version.ToNormalizedString(), Is.EqualTo(expected));
 	}
 
+	[TestCase(new[] { "[3.3.0, )" }, true)]
+	[TestCase(new[] { "(3.2.0, )" }, true)]
+	[TestCase(new[] { "[3.2.0, )" }, false)]
+	[TestCase(new[] { "[3.3.0, )", "[3.1.0, 3.3.0)" }, false)]
+	[TestCase(new[] { "[3.3.0, )", "[3.4.0, )" }, true)]
+	[TestCase(new[] { "[2.0.0, 3.0.0)" }, false)]
+	[TestCase(new[] { "[2.0.0, 3.0.0)", "[3.3.0, )" }, false)]
+	[TestCase(new[] { "(, 4.0.0)" }, false)]
+	[TestCase(new[] { "[3.2.1-beta, )" }, true)]
+	[TestCase(new string[0], false)]
+	public void RequiresNewerModpackThan_VersionRanges_TrueOnlyWhenEveryVersionStartsAbove(string[] ranges, bool expected)
+	{
+		// Arrange
+		var sut = CreateMod(false, ranges.Select((x, i) => ($"1.{i}.0", x)).ToArray());
+
+		// Act
+		var result = sut.RequiresNewerModpackThan(NuGetVersion.Parse("3.2.0"));
+
+		// Assert
+		Assert.That(result, Is.EqualTo(expected));
+	}
+
 	private static ModFeedData CreateMod(bool isDiscontinued, params (string Version, string Range)[] items) => new()
 	{
 		Name = "Mod",

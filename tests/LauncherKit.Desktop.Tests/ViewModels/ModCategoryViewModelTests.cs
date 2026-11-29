@@ -77,6 +77,100 @@ public sealed class ModCategoryViewModelTests
 	}
 
 	[Test]
+	public async Task Activate_ModRequiringNewerModpack_HiddenUntilModpackUpdated()
+	{
+		// Arrange
+		using var events = new Subject<AppTaskQueue.Event>();
+		var future = Mod("Future", "mods", "[3.3.0, )");
+		var mocker = CreateMocker(events, [Mod("First", "mods", "[3.0.0, )"), future, Mod("Last", "mods", "[2.0.0, 3.0.0)")]);
+		mocker.GetMock<IInstallAppTaskProvider>().Setup(x => x.GetModInstallState(It.IsAny<ModFeedData>(), It.IsAny<NuGetVersion>()))
+			.Returns(ModInstallState.NotInstalled);
+		var sut = CreateCategory(mocker, Category("mods"));
+		using var activation = await ActivateWithCards(mocker, sut, 2);
+		var namesBefore = sut.Mods.Select(x => x.Name).ToArray();
+
+		// Act
+		mocker.GetMock<IModpackVersionProvider>().SetupGet(x => x.InstalledModpackVersion).Returns(NuGetVersion.Parse("3.3.0"));
+		mocker.GetMock<IModpackVersionProvider>().Raise(x => x.PropertyChanged += null,
+			new PropertyChangedEventArgs(nameof(IModpackVersionProvider.InstalledModpackVersion)));
+		await TaskAssert.Eventually(() => sut.Mods.Count == 3, "mod cards after modpack update");
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(namesBefore, Is.EqualTo(new[] { "First", "Last" }));
+			Assert.That(sut.Mods.Select(x => x.Name), Is.EqualTo(new[] { "First", "Future", "Last" }));
+		});
+	}
+
+	[TestCase(true, new[] { "Other" })]
+	[TestCase(false, new[] { "Future", "Other" })]
+	public async Task Uninstall_InstalledModRequiringNewerModpack_HiddenOnlyOnceRemoved(bool removed, string[] expected)
+	{
+		// Arrange
+		using var events = new Subject<AppTaskQueue.Event>();
+		var future = Mod("Future", "mods", "[3.3.0, )");
+		var mocker = CreateMocker(events, [future, Mod("Other", "mods", "[3.0.0, )")]);
+		var state = ModInstallState.Installed(isUpdateAvailable: false, isUninstallSupported: true);
+		mocker.GetMock<IInstallAppTaskProvider>().Setup(x => x.GetModInstallState(future, ModpackVersion)).Returns(() => state);
+		var uninstall = new AppTask("UninstallFuture", new AppTaskDescription.Custom("Uninstall"), _ => [], [], null);
+		mocker.GetMock<IInstallAppTaskProvider>().Setup(x => x.CreateModUninstallAppTask(future)).Returns(uninstall);
+		mocker.GetMock<IAppTaskQueue>().Setup(x => x.EnqueueAndWaitForCompletion(uninstall, It.IsAny<CancellationToken>()))
+			.Callback(() =>
+			{
+				if (removed)
+					state = ModInstallState.NotInstalled;
+			})
+			.Returns(Task.CompletedTask);
+		var sut = CreateCategory(mocker, Category("mods"));
+		using var activation = await ActivateWithCards(mocker, sut, 2);
+		var card = sut.Mods[0];
+		var uninstallableBefore = card.UninstallCommand.CanExecute(null);
+
+		// Act
+		await card.UninstallCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(card.Name, Is.EqualTo("Future"));
+			Assert.That(uninstallableBefore, Is.True);
+			Assert.That(sut.Mods.Select(x => x.Name), Is.EqualTo(expected));
+		});
+	}
+
+	[Test]
+	public async Task Uninstall_RemovedModWithDisplayName_DropsOnlyItsCard()
+	{
+		// Arrange
+		using var events = new Subject<AppTaskQueue.Event>();
+		var future = Mod("Future", "mods", "[3.3.0, )", displayName: "Renamed");
+		var other = Mod("Other", "mods", "[3.0.0, )", displayName: "Future");
+		var mocker = CreateMocker(events, [future, other]);
+		var state = ModInstallState.Installed(isUpdateAvailable: false, isUninstallSupported: true);
+		mocker.GetMock<IInstallAppTaskProvider>().Setup(x => x.GetModInstallState(future, ModpackVersion)).Returns(() => state);
+		var uninstall = new AppTask("UninstallFuture", new AppTaskDescription.Custom("Uninstall"), _ => [], [], null);
+		mocker.GetMock<IInstallAppTaskProvider>().Setup(x => x.CreateModUninstallAppTask(future)).Returns(uninstall);
+		mocker.GetMock<IAppTaskQueue>().Setup(x => x.EnqueueAndWaitForCompletion(uninstall, It.IsAny<CancellationToken>()))
+			.Callback(() => state = ModInstallState.NotInstalled)
+			.Returns(Task.CompletedTask);
+		var sut = CreateCategory(mocker, Category("mods"));
+		using var activation = await ActivateWithCards(mocker, sut, 2);
+		var card = sut.Mods[0];
+
+		// Act
+		await card.UninstallCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(card.Name, Is.EqualTo("Renamed"));
+			Assert.That(sut.Mods.Select(x => x.ModName), Is.EqualTo(new[] { "Other" }));
+			Assert.That(sut.Mods.Select(x => x.Name), Is.EqualTo(new[] { "Future" }));
+		});
+	}
+
+	[Test]
 	public async Task Mods_ModpackInstallationChain_StayUnavailableUntilLastChainTaskCompletes()
 	{
 		// Arrange
@@ -387,9 +481,10 @@ public sealed class ModCategoryViewModelTests
 	};
 
 	private static ModFeedData Mod(string name, string categoryId, string supportedVersion, bool isDiscontinued = false,
-		bool requiresNewGame = false) => new()
+		bool requiresNewGame = false, string? displayName = null) => new()
 	{
 		Name = name,
+		DisplayName = displayName == null ? null : new() { ["ru"] = displayName },
 		CategoryId = categoryId,
 		LogoPath = $"{name}.png",
 		DescriptionPath = new() { ["ru"] = $"{name}.md" },
