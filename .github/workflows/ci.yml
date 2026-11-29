@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          # The NUKE host (build/_build.csproj) targets net10.0; NUKE does not start on .NET 11 yet.
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore LauncherKit.sln
+
+      - name: Test
+        shell: pwsh
+        run: ./build.ps1 Test --configuration Release
+
+      - name: Publish sample launcher
+        shell: pwsh
+        run: ./build.ps1 PublishLauncher --configuration Release
