@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using R3;
 using LauncherKit.Core.AppTasks;
 using LauncherKit.Core.AppTasks.MicroTasks;
+using LauncherKit.Infrastructure;
 using LauncherKit.TestSupport;
 
 namespace LauncherKit.Core.Tests.AppTasks;
@@ -238,6 +239,42 @@ public sealed class AppTaskQueueTests
 		{
 			Assert.That(taskCounts, Is.EqualTo(new[] { 3, 1, 0 }));
 			Assert.That(sut.TaskCount, Is.Zero);
+		});
+	}
+
+	[Test]
+	public async Task EnqueueAndWaitForCompletion_StepObservableSubscribedAfterMicroTaskEnds_CompletesSubscriberWithoutError()
+	{
+		// Arrange
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		mocker.Use<Microsoft.Extensions.Logging.ILogger<AppTaskQueue>>(NullLogger<AppTaskQueue>.Instance);
+		mocker.Use(TimeProvider.System);
+		var microTasksFactory = mocker.GetMock<IMicroTasksFactory>().Object;
+		ServiceScopeFactoryStub.ScopeFactoryFor(mocker, microTasksFactory);
+		var microTask = mocker.GetMock<IAppMicroTask>();
+		microTask.SetupGet(x => x.Description).Returns(MicroTaskDescription.Preparing.Instance);
+		microTask.Setup(x => x.Execute(It.IsAny<ISubject<MicroTaskStep>>(), It.IsAny<CancellationToken>()))
+			.Returns(ValueTask.CompletedTask);
+		var task = new AppTask("task", new AppTaskDescription.Custom("task"), _ => [microTask.Object], [], null);
+		using var sut = mocker.CreateInstance<AppTaskQueue>();
+		Observable<MicroTaskStep>? stepObservable = null;
+		using var subscription = sut.Events.Subscribe(evt =>
+		{
+			if (evt is AppTaskQueue.Event.MicroTaskStarted(_, _, var steps))
+			{
+				stepObservable = steps;
+			}
+		});
+		await TaskAssert.WithinTimeout(sut.EnqueueAndWaitForCompletion(task, CancellationToken.None));
+
+		// Act
+		using var recorder = new ObservableRecorder<MicroTaskStep>(stepObservable!);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(recorder.IsCompleted, Is.True);
+			Assert.That(recorder.Error, Is.Null);
 		});
 	}
 

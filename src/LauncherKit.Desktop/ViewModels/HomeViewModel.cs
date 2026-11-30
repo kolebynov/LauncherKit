@@ -33,12 +33,15 @@ public partial class HomeViewModel : BaseActivatableViewModel, IDisposable
 	[ObservableProperty]
 	public partial LauncherUpdateInfo? LauncherUpdateInfo { get; private set; }
 	[ObservableProperty]
+	[NotifyPropertyChangedFor(nameof(ModpackPatchRequiresNewGame))]
 	public partial ModpackUpdateInfo? ModpackUpdateInfo { get; private set; }
 	[ObservableProperty]
+	[NotifyPropertyChangedFor(nameof(CanInstallOtherModpackVersion))]
 	public partial IReadOnlyList<AvailableModpackVersion> AvailableModpackVersions { get; private set; } = [];
 	[ObservableProperty]
 	public partial ModpackInstallUnavailableReason? ModpackInstallUnavailableReason { get; private set; }
 	[ObservableProperty]
+	[NotifyPropertyChangedFor(nameof(CanInstallOtherModpackVersion))]
 	public partial NuGetVersion? InstalledModpackVersion { get; private set; }
 	[ObservableProperty]
 	public partial IReadOnlyList<ModpackChangelogFeedItem> PendingModpackChangelog { get; private set; } = [];
@@ -49,6 +52,13 @@ public partial class HomeViewModel : BaseActivatableViewModel, IDisposable
 
 	public Observable<DeletedSavesInfo> OldSavesDeleted => _oldSavesDeleted;
 	public ModCategoriesViewModel ModCategoriesViewModel { get; }
+
+	/// <summary>Whether the offered modpack update is a patch that requires starting a new game.</summary>
+	public bool ModpackPatchRequiresNewGame => ModpackUpdateInfo?.UpdateType is UpdateType.PatchUpdate(true);
+
+	/// <summary>Whether a modpack is installed and the feed offers another version than the installed one.</summary>
+	public bool CanInstallOtherModpackVersion =>
+		InstalledModpackVersion != null && AvailableModpackVersions.Any(x => !x.IsInstalled);
 
 	public HomeViewModel(IAppTaskProvider appTaskProvider, IAppTaskQueue appTaskQueue, IInstallationService installations,
 		IModpackVersionProvider modpackVersionProvider, IUpdateProvider updateProvider,

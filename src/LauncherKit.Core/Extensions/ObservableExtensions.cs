@@ -6,18 +6,6 @@ namespace LauncherKit.Core.Extensions;
 
 public static class ObservableExtensions
 {
-	public static IDisposable SubscribeSafe<T>(this Observable<T> observable, Action<T> onNext)
-	{
-		try
-		{
-			return observable.Subscribe(onNext);
-		}
-		catch
-		{
-			return Disposable.Empty;
-		}
-	}
-
 	public static Observable<(TProp1?, TProp2?)> ObserveMultiplePropertyChanged<T, TProp1, TProp2>(
 		this T value, Func<T, TProp1?> propertySelector1, Func<T, TProp2?> propertySelector2,
 		bool pushCurrentValueOnSubscribe = true,

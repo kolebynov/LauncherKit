@@ -5,7 +5,6 @@ using CommunityToolkit.Mvvm.Input;
 using R3;
 using LauncherKit.Core.AppTasks;
 using LauncherKit.Core.AppTasks.MicroTasks;
-using LauncherKit.Core.Extensions;
 using LauncherKit.Core.Models;
 using LauncherKit.Core.Services.Abstractions;
 
@@ -56,7 +55,7 @@ public partial class AppTaskViewModel : ViewModelBase
 		{
 			Error = null;
 			_currentMicroTaskSubscription.Disposable = stepObservable.ObserveOnUi(_dispatcher)
-				.SubscribeSafe(step =>
+				.Subscribe(step =>
 				{
 					ChoiceSelection = step is MicroTaskStep.SelectChoices(var context)
 						? new ChoiceSelectionViewModel(context)
@@ -113,7 +112,7 @@ public partial class OperationProgressViewModel : ViewModelBase
 		Progress = operationProgress.Progress;
 		operationProgress.ProgressObservable
 			.ObserveOnUi(_dispatcher)
-			.SubscribeSafe(_ =>
+			.Subscribe(_ =>
 			{
 				Progress = operationProgress.Progress;
 			});
@@ -146,7 +145,7 @@ public partial class DownloadFileProgressViewModel : OperationProgressViewModel
 
 		_downloadProgress.ProgressObservable
 			.ObserveOnUi(dispatcher)
-			.SubscribeSafe(_ =>
+			.Subscribe(_ =>
 			{
 				DownloadedBytes = _downloadProgress.DownloadedBytes;
 				TotalBytes = _downloadProgress.TotalBytes;

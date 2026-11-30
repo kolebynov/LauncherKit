@@ -50,6 +50,48 @@ public sealed class SettingsViewModelTests
 	}
 
 	[Test]
+	public async Task HaveUnsavedChanges_EditRevertAndSave_NotifiesDirtyThenClean()
+	{
+		// Arrange
+		using var skyrim = new TempDirectory();
+		using var appData = new TempDirectory();
+		var settings = new AllSettings
+		{
+			App = new AppSettings { SkyrimDirectory = skyrim.Path, AppDataDirectory = appData.Path, Language = "ru" },
+			Download = new DownloadSettings { FileStoragePeriod = FileStoragePeriod.Week },
+			Window = new WindowSettings(),
+		};
+		var mocker = CreateMocker();
+		mocker.GetMock<ISettingsService>().Setup(x => x.GetSettings()).Returns(settings);
+		mocker.GetMock<ISettingsService>()
+			.Setup(x => x.ModifySettings(It.IsAny<Func<AllSettings, ValueTask>>()))
+			.Returns(async (Func<AllSettings, ValueTask> modify) => await modify(settings));
+		var sut = CreateSettings(mocker);
+		using var activation = await sut.Activator.Activate(CancellationToken.None);
+		var notified = new List<bool>();
+		sut.PropertyChanged += (_, args) =>
+		{
+			if (args.PropertyName == nameof(SettingsViewModel.HaveUnsavedChanges)) notified.Add(sut.HaveUnsavedChanges);
+		};
+
+		// Act
+		sut.FileStoragePeriod = FileStoragePeriod.Month;
+		var afterEdit = notified.ToArray();
+		sut.FileStoragePeriod = FileStoragePeriod.Week;
+		var afterRevert = notified.ToArray();
+		await sut.SaveSettingsCommand.ExecuteAsync(null);
+
+		// Assert: a revert is still an edit; saving clears the state without the notification re-dirtying it.
+		Assert.Multiple(() =>
+		{
+			Assert.That(afterEdit, Is.EqualTo(new[] { true }));
+			Assert.That(afterRevert, Is.EqualTo(new[] { true }));
+			Assert.That(notified, Is.EqualTo(new[] { true, false }));
+			Assert.That(sut.HaveUnsavedChanges, Is.False);
+		});
+	}
+
+	[Test]
 	public async Task Activate_StoredSpeedLimitInBytes_IsShownInMegabytesPerSecond()
 	{
 		// Arrange

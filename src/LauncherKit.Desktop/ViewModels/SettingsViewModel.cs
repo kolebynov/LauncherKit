@@ -39,7 +39,9 @@ public partial class SettingsViewModel : BaseActivatableViewModel
 	[NotifyCanExecuteChangedFor(nameof(SaveSettingsCommand))]
 	public partial string? Language { get; set; }
 
-	public bool HaveUnsavedChanges { get; private set; }
+	/// <summary>Set by any edit after activation (reverting a value included), cleared by activation and saving.</summary>
+	[ObservableProperty]
+	public partial bool HaveUnsavedChanges { get; private set; }
 
 	public SettingsViewModel(ISettingsService settingsService, IUiDispatcher dispatcher,
 		DiscordIntegrationViewModel? discordIntegration = null)
@@ -90,6 +92,7 @@ public partial class SettingsViewModel : BaseActivatableViewModel
 			HaveUnsavedChanges = false;
 
 			this.ObserveAnyPropertyChanged()
+				.Where(name => name != nameof(HaveUnsavedChanges))
 				.Select(_ => Unit.Default)
 				.Merge(SkyrimDirectoryBrowserViewModel.ObservePropertyChanged(x => x.SelectedDirectory, false).Select(_ => Unit.Default))
 				.Merge(AppDataDirectoryBrowserViewModel.ObservePropertyChanged(x => x.SelectedDirectory, false).Select(_ => Unit.Default))
