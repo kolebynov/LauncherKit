@@ -115,7 +115,7 @@ def ensure_mock_server(port: int, state: dict, mock_dir: Path, feed: str) -> str
         raise SandboxError(f'{mock_dir / feed} not found; generate the consumer mocks first')
     log = open(SANDBOX_DIR / 'mock-server.log', 'ab')
     process = subprocess.Popen(
-        [sys.executable, '-m', 'http.server', str(port), '--bind', '127.0.0.1', '--directory', str(mock_dir)],
+        [sys.executable, str(Path(__file__).with_name('serve_launcher_mocks.py')), str(port), str(mock_dir)],
         stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
     state['mockPid'] = process.pid

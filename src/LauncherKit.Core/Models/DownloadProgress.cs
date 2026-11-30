@@ -5,7 +5,9 @@ namespace LauncherKit.Core.Models;
 
 public sealed class DownloadProgress : IDownloadProgress, IDisposable
 {
+#pragma warning disable CA2213 // Completed, never disposed (see Dispose).
 	private readonly Subject<Unit> _progressSubject = new();
+#pragma warning restore CA2213
 
 	public long DownloadedBytes { get; private set; }
 
@@ -58,8 +60,13 @@ public sealed class DownloadProgress : IDownloadProgress, IDisposable
 		return ValueTask.CompletedTask;
 	}
 
+	/// <summary>
+	/// Ends the progress. The subject is completed rather than disposed: subscribers marshalled to the UI thread may
+	/// subscribe after the operation ends, and R3 throws <see cref="ObjectDisposedException"/> on subscribing to a
+	/// disposed subject but completes a late subscriber of a completed one. Completion releases the subscriptions.
+	/// </summary>
 	public void Dispose()
 	{
-		_progressSubject.Dispose();
+		_progressSubject.OnCompleted();
 	}
 }

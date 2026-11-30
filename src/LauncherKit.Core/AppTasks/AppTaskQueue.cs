@@ -284,9 +284,21 @@ public sealed class AppTaskQueue : IAppTaskQueue
 	{
 		_logger.LogInformation("Starting app micro task: {AppMicroTaskDescription}", appMicroTask.Description.Value);
 
-		using var stepSubject = new BehaviorSubject<MicroTaskStep>(new MicroTaskStep.MicroOperation(null));
-		_eventSubject.OnNext(new Event.MicroTaskStarted(appTask, appMicroTask, stepSubject));
-		await appMicroTask.Execute(stepSubject, cancellationToken);
+		// Completed, never disposed: subscribers marshalled to the UI thread may subscribe after the microtask ends,
+		// and R3 throws ObjectDisposedException on subscribing to a disposed subject but completes a late subscriber
+		// of a completed one. Completion releases the subscriptions, so the subject holds nothing to dispose.
+#pragma warning disable CA2000 // Disposing would break late subscribers; completion releases its subscriptions.
+		var stepSubject = new BehaviorSubject<MicroTaskStep>(new MicroTaskStep.MicroOperation(null));
+#pragma warning restore CA2000
+		try
+		{
+			_eventSubject.OnNext(new Event.MicroTaskStarted(appTask, appMicroTask, stepSubject));
+			await appMicroTask.Execute(stepSubject, cancellationToken);
+		}
+		finally
+		{
+			stepSubject.OnCompleted();
+		}
 
 		_logger.LogInformation("App micro task {AppMicroTaskDescription} completed", appMicroTask.Description.Value);
 	}

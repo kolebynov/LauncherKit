@@ -217,6 +217,8 @@ public sealed class DevAutomationServer : IDisposable
 					if (current != previous)
 					{
 						previous = current;
+						if (Stopwatch.GetElapsedTime(started) < ActionTimeout)
+							continue;
 						throw new AutomationException(409, $"{Describe(current.Control)} keeps moving.", isRetryable: true);
 					}
 				}

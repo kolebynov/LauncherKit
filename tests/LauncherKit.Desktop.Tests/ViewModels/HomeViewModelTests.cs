@@ -165,6 +165,50 @@ public sealed class HomeViewModelTests
 		mocker.GetMock<IAppTaskQueue>().Verify(x => x.EnqueueAndWaitForCompletion(task, It.IsAny<CancellationToken>()), Times.Once);
 	}
 
+	[TestCase("3.2.0", false, true, ExpectedResult = true)]
+	[TestCase("3.2.0", true, true, ExpectedResult = false)]
+	[TestCase(null, false, false, ExpectedResult = false)]
+	public async Task<bool> CanInstallOtherModpackVersion_DependsOnInstalledVersionAndAlternatives(
+		string? installed, bool onlyInstalledOffered, bool installedOffered)
+	{
+		using var events = new Subject<AppTaskQueue.Event>();
+		using var beta = new Subject<Unit>();
+		var mocker = CreateMocker(events, beta);
+		mocker.GetMock<IModpackVersionProvider>().SetupGet(x => x.InstalledModpackVersion)
+			.Returns(installed == null ? null : NuGetVersion.Parse(installed));
+		mocker.GetMock<IGlobalKeyValueStorage>().Setup(x => x.HasKey(It.IsAny<string>())).Returns(true);
+		AvailableModpackVersion[] versions = onlyInstalledOffered
+			? [Available("3.2.0", installedOffered)]
+			: [Available("3.2.0", installedOffered), Available("4.0.0", false)];
+		mocker.GetMock<IUpdateProvider>().Setup(x => x.GetAvailableModpackVersions(It.IsAny<CancellationToken>())).ReturnsAsync(versions);
+		using var sut = mocker.CreateInstance<HomeViewModel>();
+		using var activation = await sut.Activator.Activate(CancellationToken.None);
+		return sut.CanInstallOtherModpackVersion;
+	}
+
+	[TestCase(true, ExpectedResult = true)]
+	[TestCase(false, ExpectedResult = false)]
+	public async Task<bool> ModpackPatchRequiresNewGame_ReflectsOfferedPatch(bool requiresNewGame)
+	{
+		using var events = new Subject<AppTaskQueue.Event>();
+		using var beta = new Subject<Unit>();
+		var mocker = CreateMocker(events, beta);
+		var task = new AppTask("Patch", new AppTaskDescription.Custom("Patch"), _ => [], [], null);
+		var info = new ModpackUpdateInfo { UpdateAppTask = task, UpdateType = new UpdateType.PatchUpdate(requiresNewGame), Version = NuGetVersion.Parse("3.2.1") };
+		mocker.GetMock<IUpdateProvider>().Setup(x => x.GetModpackUpdateInfo(It.IsAny<CancellationToken>())).ReturnsAsync(info);
+		mocker.GetMock<IGlobalKeyValueStorage>().Setup(x => x.HasKey(It.IsAny<string>())).Returns(true);
+		using var sut = mocker.CreateInstance<HomeViewModel>();
+		using var activation = await sut.Activator.Activate(CancellationToken.None);
+		return sut.ModpackPatchRequiresNewGame;
+	}
+
+	private static AvailableModpackVersion Available(string version, bool isInstalled)
+	{
+		var parsed = NuGetVersion.Parse(version);
+		return new AvailableModpackVersion(
+			new ModpackFeedItem { InitialVersion = parsed, Version = parsed, DownloadInfo = new DownloadInfo { S3Path = version + ".7z" } },
+			parsed, isInstalled);
+	}
 
 	private static AutoMocker CreateMocker(Subject<AppTaskQueue.Event> events, Subject<Unit> beta)
 	{
