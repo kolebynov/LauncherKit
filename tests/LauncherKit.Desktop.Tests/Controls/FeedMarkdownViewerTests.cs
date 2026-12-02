@@ -1,6 +1,9 @@
+using System.Net;
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
+using ColorTextBlock.Avalonia;
 using LauncherKit.Desktop.Controls;
 using LauncherKit.Desktop.Localization;
 using LauncherKit.Desktop.Services;
@@ -13,6 +16,8 @@ public sealed class FeedMarkdownViewerTests
 {
 	private static readonly Uri First = new("https://feed.test/Changelogs/first.md");
 	private static readonly Uri Second = new("https://feed.test/Changelogs/second.md");
+	private static readonly byte[] Png = Convert.FromBase64String(
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
 
 	[AvaloniaTest]
 	public void DocumentSource_Shown_ShowsDownloadedDocumentOnceLoaded()
@@ -188,7 +193,7 @@ public sealed class FeedMarkdownViewerTests
 	{
 		// Arrange
 		var loader = new ControlledLoader();
-		var viewer = new FeedMarkdownViewer(() => loader);
+		var viewer = new FeedMarkdownViewer(() => loader, () => throw new InvalidOperationException("Unexpected image request"));
 
 		// Act
 		viewer.DocumentSource = First;
@@ -203,7 +208,10 @@ public sealed class FeedMarkdownViewerTests
 	{
 		// Arrange
 		var loader = new ControlledLoader();
-		var viewer = new FeedMarkdownViewer(() => loader) { Markdown = "Owner text" };
+		var viewer = new FeedMarkdownViewer(() => loader, () => throw new InvalidOperationException("Unexpected image request"))
+		{
+			Markdown = "Owner text",
+		};
 
 		// Act
 		var window = new Window { Content = viewer };
@@ -219,9 +227,55 @@ public sealed class FeedMarkdownViewerTests
 		window.Close();
 	}
 
+	[AvaloniaTest]
+	public async Task Markdown_WithRemoteAndLocalImages_DecodesBothAndDownloadsOnlyRemoteImage()
+	{
+		// Arrange
+		var directory = Directory.CreateTempSubdirectory();
+		try
+		{
+			File.WriteAllBytes(Path.Combine(directory.FullName, "local.png"), Png);
+			using var http = new ControlledHttpHandler();
+			var viewer = new FeedMarkdownViewer(() => new ControlledLoader(), () => new HttpClient(http, disposeHandler: false))
+			{
+				AssetPathRoot = directory.FullName,
+			};
+			var window = new Window { Content = viewer };
+			window.Show();
+			viewer.Markdown = "![remote](https://img.test/remote.png) ![local](local.png)";
+			Dispatcher.UIThread.RunJobs();
+			var images = viewer.GetVisualDescendants().OfType<CTextBlock>().SelectMany(block => Images(block.Content)).ToList();
+
+			// Act
+			http.Response.SetResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Png) });
+			// Awaiting yields to the dispatcher, which runs the decoding continuations; the real-time limit only keeps a
+			// broken load from hanging the run.
+			var decoded = await Task.WhenAll(images.Select(x => x.Task!)).WaitAsync(TimeSpan.FromSeconds(30));
+
+			// Assert
+			Assert.Multiple(() =>
+			{
+				Assert.That(decoded, Has.Length.EqualTo(2).And.All.Not.Null);
+				Assert.That(http.Requests, Is.EqualTo(new[] { new Uri("https://img.test/remote.png") }));
+			});
+			window.Close();
+		}
+		finally
+		{
+			directory.Delete(recursive: true);
+		}
+
+		static IEnumerable<CImage> Images(IEnumerable<CInline> inlines) => inlines.SelectMany(inline => inline switch
+		{
+			CImage cImage => [cImage],
+			CSpan span => Images(span.Content),
+			_ => [],
+		});
+	}
+
 	private static (Window Window, FeedMarkdownViewer Viewer) Show(IMarkdownLoader loader)
 	{
-		var viewer = new FeedMarkdownViewer(() => loader);
+		var viewer = new FeedMarkdownViewer(() => loader, () => throw new InvalidOperationException("Unexpected image request"));
 		var window = new Window { Content = viewer };
 		window.Show();
 		Dispatcher.UIThread.RunJobs();
@@ -248,5 +302,19 @@ public sealed class FeedMarkdownViewerTests
 		}
 
 		public void Complete(int index, string? text) => _results[index].TrySetResult(text);
+	}
+
+	/// <summary>HTTP handler that records its requests and answers each with the response the test sets.</summary>
+	private sealed class ControlledHttpHandler : HttpMessageHandler
+	{
+		public List<Uri?> Requests { get; } = [];
+
+		public TaskCompletionSource<HttpResponseMessage> Response { get; } = new();
+
+		protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+		{
+			Requests.Add(request.RequestUri);
+			return Response.Task;
+		}
 	}
 }

@@ -35,15 +35,25 @@ public sealed class FeedMarkdownViewer : MarkdownScrollViewer
 	private bool _ownsMarkdown;
 	private bool _isUpdateScheduled;
 
-	/// <summary>Resolves the loader from the current scope of the running <see cref="LauncherKitApp"/> for each download.</summary>
+	/// <summary>
+	/// Resolves the loader from the current scope of the running <see cref="LauncherKitApp"/> for each download, and
+	/// downloads HTTP(S) images with its cached Markdown image client.
+	/// </summary>
 	public FeedMarkdownViewer()
-		: this(static () => (Application.Current as LauncherKitApp ?? throw new InvalidOperationException(
-			$"{nameof(FeedMarkdownViewer)} needs a running {nameof(LauncherKitApp)} to resolve {nameof(IMarkdownLoader)}."))
-			.Services.GetRequiredService<IMarkdownLoader>())
+		: this(static () => GetAppServices().GetRequiredService<IMarkdownLoader>(),
+			static () => GetAppServices().GetRequiredService<IHttpClientFactory>().CreateClient(MarkdownImagePathResolver.HttpClientName))
 	{
 	}
 
-	internal FeedMarkdownViewer(Func<IMarkdownLoader> resolveLoader) => _resolveLoader = resolveLoader;
+	internal FeedMarkdownViewer(Func<IMarkdownLoader> resolveLoader, Func<HttpClient> createImageClient)
+	{
+		_resolveLoader = resolveLoader;
+		// Installed before any Markdown is parsed, for documents and for Markdown set directly by the owner.
+		Plugins = new MdAvPlugins { PathResolver = new MarkdownImagePathResolver(createImageClient) };
+	}
+
+	private static IServiceProvider GetAppServices() => (Application.Current as LauncherKitApp ?? throw new InvalidOperationException(
+		$"{nameof(FeedMarkdownViewer)} needs a running {nameof(LauncherKitApp)} to resolve its services.")).Services;
 
 	/// <summary>The absolute URL of the document to show; null clears the document shown from a previous source.</summary>
 	public Uri? DocumentSource

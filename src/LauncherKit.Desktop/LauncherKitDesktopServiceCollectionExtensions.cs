@@ -1,8 +1,10 @@
 using System.ComponentModel;
+using LauncherKit.Core.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using LauncherKit.Core.Initialization;
 using LauncherKit.Infrastructure;
+using LauncherKit.Desktop.Controls;
 using LauncherKit.Desktop.Initialization;
 using LauncherKit.Desktop.Interop;
 using LauncherKit.Desktop.Services;
@@ -20,6 +22,7 @@ using LauncherKit.Desktop.SingleInstance;
 using System.Diagnostics.CodeAnalysis;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
+using Polly;
 using IApplicationLifetime = LauncherKit.Core.Services.Abstractions.IApplicationLifetime;
 
 namespace LauncherKit.Desktop;
@@ -35,6 +38,7 @@ public static class LauncherKitDesktopServiceCollectionExtensions
 	{
 		services.TryAddSingleton<IUiDispatcher, AvaloniaUiDispatcher>();
 		services.TryAddSingleton<IMarkdownLoader, MarkdownLoader>();
+		services.AddMarkdownImageHttpClient();
 		services.TryAddSingleton<FeedLoadStatusViewModel>();
 		services.TryAddSingleton<AvailabilityCheckState>();
 		services.AddOptions<LoopbackBrowserOptions>().Configure<IStringLocalizer<DesktopStrings>>((options, strings) =>
@@ -138,6 +142,22 @@ public static class LauncherKitDesktopServiceCollectionExtensions
 	{
 		services.TryAddEnumerable(ServiceDescriptor.Scoped<ILaunchHandler, THandler>());
 		return services;
+	}
+
+	/// <summary>
+	/// Registers the Markdown image client: outside the feed's clients, it carries no feed credentials or cookies and caches
+	/// images for the session. The cache sits outside the timeout, so hits are immediate; the body is buffered inside it,
+	/// so one deadline covers the whole transfer, uncached bodies included.
+	/// </summary>
+	internal static IHttpClientBuilder AddMarkdownImageHttpClient(this IServiceCollection services)
+	{
+		services.TryAddSingleton<MarkdownImageCache>();
+		var clientBuilder = services
+			.AddHttpClient(MarkdownImagePathResolver.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan)
+			.UseSocketsHttpHandler((h, _) => h.UseCookies = false)
+			.AddHttpMessageHandler(sp => new MarkdownImageCachingHandler(sp.GetRequiredService<MarkdownImageCache>()));
+		clientBuilder.AddResilienceHandler("Resilience", builder => builder.AddTimeout(TimeSpan.FromSeconds(30)));
+		return clientBuilder.AddHttpMessageHandler(() => new ResponseBufferingHandler());
 	}
 
 	private sealed class DesignAvaloniaApplicationLifetime : IAvaloniaApplicationLifetime
