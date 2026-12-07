@@ -11,6 +11,8 @@ namespace LauncherKit.Core.Services;
 
 public sealed class SevenZipService : ISevenZipService
 {
+	internal const long GuiExtractionThresholdBytes = 50L * 1024 * 1024;
+
 	private readonly IProcessRunner _processRunner;
 	private readonly IDiskSpaceChecker _diskSpaceChecker;
 	private readonly string _sevenZipPath;
@@ -30,8 +32,8 @@ public sealed class SevenZipService : ISevenZipService
 		ArgumentException.ThrowIfNullOrEmpty(archivePath);
 		ArgumentException.ThrowIfNullOrEmpty(destinationDirectory);
 
-		await CheckAvailableDiskSpace(archivePath, destinationDirectory, null, cancellationToken);
-		await ExecuteExtractSevenZip($"x \"{archivePath}\" -o\"{destinationDirectory}\"", cancellationToken);
+		var extractedSize = await CheckAvailableDiskSpace(archivePath, destinationDirectory, null, cancellationToken);
+		await ExecuteExtractSevenZip($"x \"{archivePath}\" -o\"{destinationDirectory}\"", extractedSize, cancellationToken);
 	}
 
 	public async Task ExtractArchiveExcept(string archivePath, string destinationDirectory, string excludedEntryPath,
@@ -42,9 +44,9 @@ public sealed class SevenZipService : ISevenZipService
 		ArgumentException.ThrowIfNullOrEmpty(excludedEntryPath);
 
 		// The excluded entry is at most one file, so checking space for the whole archive is close enough.
-		await CheckAvailableDiskSpace(archivePath, destinationDirectory, null, cancellationToken);
+		var extractedSize = await CheckAvailableDiskSpace(archivePath, destinationDirectory, null, cancellationToken);
 		await ExecuteExtractSevenZip($"x \"{archivePath}\" -o\"{destinationDirectory}\" \"-x!{excludedEntryPath}\"",
-			cancellationToken);
+			extractedSize, cancellationToken);
 	}
 
 	public async Task ExtractEntriesFromArchive(IEnumerable<string> entryPathsInArchive, string archivePath,
@@ -54,10 +56,11 @@ public sealed class SevenZipService : ISevenZipService
 		ArgumentException.ThrowIfNullOrEmpty(destinationDirectory);
 
 		var pathsInArchive = string.Join(' ', entryPathsInArchive.Select(x => $"\"{x}\""));
-		await CheckAvailableDiskSpace(archivePath, destinationDirectory, pathsInArchive, cancellationToken);
+		var extractedSize = await CheckAvailableDiskSpace(archivePath, destinationDirectory, pathsInArchive, cancellationToken);
 		var command = preserveFullPath ? 'x' : 'e';
 
-		await ExecuteExtractSevenZip($"{command} \"{archivePath}\" -o\"{destinationDirectory}\" {pathsInArchive}", cancellationToken);
+		await ExecuteExtractSevenZip($"{command} \"{archivePath}\" -o\"{destinationDirectory}\" {pathsInArchive}",
+			extractedSize, cancellationToken);
 	}
 
 	public async Task<bool> ContainsEntry(string archivePath, string entryPathInArchive, CancellationToken cancellationToken)
@@ -76,16 +79,17 @@ public sealed class SevenZipService : ISevenZipService
 		return ListArchiveContent(archivePath, null, cancellationToken);
 	}
 
-	private Task ExecuteExtractSevenZip(string arguments, CancellationToken cancellationToken) =>
-		ExecuteSevenZip($"{arguments} -y -bb0 -bt", cancellationToken, useGui: true);
+	private Task ExecuteExtractSevenZip(string arguments, long extractedSize, CancellationToken cancellationToken) =>
+		ExecuteSevenZip($"{arguments} -y -bb0 -bt", cancellationToken, useGui: extractedSize >= GuiExtractionThresholdBytes);
 
-	private async Task CheckAvailableDiskSpace(string archivePath, string destinationDirectory, string? pathsInArchive,
+	private async Task<long> CheckAvailableDiskSpace(string archivePath, string destinationDirectory, string? pathsInArchive,
 		CancellationToken cancellationToken)
 	{
 		var extractedSize = await ListArchiveContent(archivePath, pathsInArchive, cancellationToken)
 			.Select(x => x.Size)
 			.SumAsync(cancellationToken);
 		_diskSpaceChecker.CheckAvailableDiskSpace(destinationDirectory, extractedSize);
+		return extractedSize;
 	}
 
 	private IAsyncEnumerable<ArchiveEntry> ListArchiveContent(
