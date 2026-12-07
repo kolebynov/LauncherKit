@@ -45,13 +45,18 @@ public sealed class ProcessRunner : IProcessRunner
 				{
 					outputProcessor.Invoke(args.Data);
 				}
-				else
+				else if (args.Data != null)
 				{
 					_logger.LogInformation("[Process: {ProcessName}] {Output}", processName, args.Data);
 				}
 			};
 			process.ErrorDataReceived += (_, args) =>
-				_logger.LogError("[Process: {ProcessName}] {Output}", processName, args.Data);
+			{
+				if (args.Data != null)
+				{
+					_logger.LogError("[Process: {ProcessName}] {Output}", processName, args.Data);
+				}
+			};
 		}
 
 		if (!process.Start())

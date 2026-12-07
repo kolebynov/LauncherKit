@@ -38,8 +38,10 @@ public sealed class OpenedFile : IAsyncDisposable
 		Size = fileParts.Sum(x => x.Size);
 		var fileName = fileParts.First().FileName;
 
+		// WriteThrough pushes each flushed block past the OS page cache before FileParts.WrittenBytes is committed
+		// to SQLite, so progress metadata does not get ahead of the file on an unclean shutdown.
 		_fileHandle = File.OpenHandle(inProgressPath, FileMode.Open, FileAccess.Write, FileShare.None,
-			FileOptions.Asynchronous);
+			FileOptions.Asynchronous | FileOptions.WriteThrough);
 		if (RandomAccess.GetLength(_fileHandle) != Size)
 		{
 			RandomAccess.SetLength(_fileHandle, Size);
