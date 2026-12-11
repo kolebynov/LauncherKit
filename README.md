@@ -277,7 +277,7 @@ The consumer must register:
 | `IMainView` | Not a DI registration: `CreateMainView` supplies the main window; it must derive from Avalonia `Window`, with any base class. |
 | `IDialogService` (`LauncherKit.Desktop.Services`, singleton) | `ShowYesNoConfirmation(header, message, defaultToNo, cancellationToken)`: a yes/no question, closed unanswered (returning `false`) when the token is cancelled. The kit's main-window close confirmation uses it; the consumer may extend the interface with its own dialogs and register the implementation under both. |
 
-View models expose typed facts and act directly. Views own the wording, confirmations, dialogs, notifications and directory pickers, and pass collected input as command parameters. Use compiled bindings, and use `ObjectConverters.IsNull`/`IsNotNull` (never `!obj`) to bind visibility to whether an object is null. AGENTS.md "Desktop contract" lists all the rules.
+View models expose typed facts and act directly. Views own the wording, confirmations, dialogs, notifications and directory pickers, and pass collected input as command parameters. Resolve the registered `IFolderPicker` and call its `PickFolderAsync(TopLevel, title)` extension (`LauncherKit.Desktop.Extensions.FolderPickerExtensions`) for folder pickers so Windows uses the native `IFileDialog` wrapper without Avalonia's post-close delay. Use compiled bindings, and use `ObjectConverters.IsNull`/`IsNotNull` (never `!obj`) to bind visibility to whether an object is null. AGENTS.md "Desktop contract" lists all the rules.
 
 #### Closing the main window
 
