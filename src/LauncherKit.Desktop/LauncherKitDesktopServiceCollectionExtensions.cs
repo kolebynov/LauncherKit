@@ -108,6 +108,8 @@ public static class LauncherKitDesktopServiceCollectionExtensions
 
 		services.TryAddSingleton<IApplicationLifetime>(sp => sp.GetRequiredService<IAvaloniaApplicationLifetime>());
 		services.TryAddSingleton<IExternalBrowser, ExternalBrowser>();
+		services.TryAddSingleton<IComObjectFactory, ComObjectFactory>();
+		services.TryAddSingleton<IFolderPicker, WindowsFolderPicker>();
 		services.TryAddSingleton<ITaskbarProgressSink>(sp => new TaskbarProgressSink(
 			sp.GetRequiredService<IAvaloniaApplicationLifetime>(), TaskbarList.Create,
 			sp.GetRequiredService<ILogger<TaskbarProgressSink>>()));
