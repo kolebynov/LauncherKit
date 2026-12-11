@@ -35,13 +35,12 @@ public sealed class WindowsFolderPickerTests
 		using var allowShowReturn = new ManualResetEventSlim();
 		using var dialogReleased = new ManualResetEventSlim();
 		WindowsFolderPicker.IFileDialogEvents? events = null;
-		var dialog = SetupDialog(mocker, "Select folder", () =>
+		var dialog = SetupDialog(mocker, "Select folder", dialogReleased, () =>
 		{
 			showEntered.Set();
 			return allowShowReturn.Wait(Timeout) ? 0 : HresultFail;
 		}, advised => events = advised);
 		var shellItem = SetupResult(mocker, dialog, @"C:\Games\Skyrim");
-		mocker.GetMock<IComObjectFactory>().Setup(x => x.Release(dialog.Object)).Callback(dialogReleased.Set);
 		var picker = mocker.CreateInstance<WindowsFolderPicker>();
 
 		// Act
@@ -71,7 +70,8 @@ public sealed class WindowsFolderPickerTests
 	{
 		// Arrange
 		var mocker = new AutoMocker(MockBehavior.Strict);
-		var dialog = SetupDialog(mocker, "Pick", () => 0);
+		using var dialogReleased = new ManualResetEventSlim();
+		var dialog = SetupDialog(mocker, "Pick", dialogReleased, () => 0);
 		var shellItem = SetupResult(mocker, dialog, @"C:\Fallback");
 		var picker = mocker.CreateInstance<WindowsFolderPicker>();
 
@@ -80,6 +80,7 @@ public sealed class WindowsFolderPickerTests
 
 		// Assert
 		Assert.That(result, Is.EqualTo(@"C:\Fallback"));
+		Assert.That(dialogReleased.Wait(Timeout), Is.True);
 		dialog.Verify(x => x.Unadvise(Cookie), Times.Once);
 		var comObjects = mocker.GetMock<IComObjectFactory>();
 		comObjects.Verify(x => x.Release(shellItem.Object), Times.Once);
@@ -91,7 +92,8 @@ public sealed class WindowsFolderPickerTests
 	{
 		// Arrange
 		var mocker = new AutoMocker(MockBehavior.Strict);
-		var dialog = SetupDialog(mocker, null, () => 0);
+		using var dialogReleased = new ManualResetEventSlim();
+		var dialog = SetupDialog(mocker, null, dialogReleased, () => 0);
 		var shellItem = SetupResult(mocker, dialog, null);
 		var picker = mocker.CreateInstance<WindowsFolderPicker>();
 
@@ -100,6 +102,7 @@ public sealed class WindowsFolderPickerTests
 
 		// Assert
 		Assert.That(result, Is.Null);
+		Assert.That(dialogReleased.Wait(Timeout), Is.True);
 		mocker.GetMock<IComObjectFactory>().Verify(x => x.Release(shellItem.Object), Times.Once);
 	}
 
@@ -108,7 +111,8 @@ public sealed class WindowsFolderPickerTests
 	{
 		// Arrange
 		var mocker = new AutoMocker(MockBehavior.Strict);
-		var dialog = SetupDialog(mocker, null, () => HresultCancelled);
+		using var dialogReleased = new ManualResetEventSlim();
+		var dialog = SetupDialog(mocker, null, dialogReleased, () => HresultCancelled);
 		var picker = mocker.CreateInstance<WindowsFolderPicker>();
 
 		// Act
@@ -116,6 +120,7 @@ public sealed class WindowsFolderPickerTests
 
 		// Assert
 		Assert.That(result, Is.Null);
+		Assert.That(dialogReleased.Wait(Timeout), Is.True);
 		dialog.Verify(x => x.Unadvise(Cookie), Times.Once);
 		mocker.GetMock<IComObjectFactory>().Verify(x => x.Release(dialog.Object), Times.Once);
 	}
@@ -125,7 +130,8 @@ public sealed class WindowsFolderPickerTests
 	{
 		// Arrange
 		var mocker = new AutoMocker(MockBehavior.Strict);
-		var dialog = SetupDialog(mocker, null, () => HresultFail);
+		using var dialogReleased = new ManualResetEventSlim();
+		var dialog = SetupDialog(mocker, null, dialogReleased, () => HresultFail);
 		SetupErrorLog(mocker);
 		var picker = mocker.CreateInstance<WindowsFolderPicker>();
 
@@ -134,6 +140,7 @@ public sealed class WindowsFolderPickerTests
 
 		// Assert
 		Assert.That(result, Is.Null);
+		Assert.That(dialogReleased.Wait(Timeout), Is.True);
 		VerifyErrorLogged(mocker, e => e is COMException && e.HResult == HresultFail);
 		dialog.Verify(x => x.Unadvise(Cookie), Times.Once);
 		mocker.GetMock<IComObjectFactory>().Verify(x => x.Release(dialog.Object), Times.Once);
@@ -222,9 +229,14 @@ public sealed class WindowsFolderPickerTests
 		VerifyErrorLogged(mocker, e => e == exception);
 	}
 
+	/// <summary>
+	/// Sets up the dialog the picker creates. <paramref name="dialogReleased"/> is set when the picker releases it,
+	/// the last cleanup step on the picker's thread (after <c>Unadvise</c>), which ends after the pick task completes.
+	/// </summary>
 	private static Mock<WindowsFolderPicker.IFileDialog> SetupDialog(
 		AutoMocker mocker,
 		string? title,
+		ManualResetEventSlim dialogReleased,
 		Func<int> show,
 		Action<WindowsFolderPicker.IFileDialogEvents>? onAdvise = null)
 	{
@@ -248,7 +260,7 @@ public sealed class WindowsFolderPickerTests
 
 		var comObjects = mocker.GetMock<IComObjectFactory>();
 		comObjects.Setup(x => x.CreateInstance<WindowsFolderPicker.IFileDialog>(FileOpenDialogClsid, FileDialogIid)).Returns(dialog.Object);
-		comObjects.Setup(x => x.Release(dialog.Object));
+		comObjects.Setup(x => x.Release(dialog.Object)).Callback(dialogReleased.Set);
 		return dialog;
 	}
 
