@@ -36,7 +36,7 @@ Contributor rules and detailed contracts are in [AGENTS.md](AGENTS.md).
 
 - Windows x64 with the .NET 11 SDK (prerelease while needed). The public API uses C# preview features (`union`, `closed record`, `extension` members), so consumers set `LangVersion=preview`, which the kit's `Directory.Build.props` does.
 - Desktop projects target `net11.0-windows`; the NUKE build targets `net10.0`.
-- Avalonia 12.1.x, pinned in `Directory.Packages.props`.
+- Avalonia 12.2.x, pinned in `Directory.Packages.props`.
 - For NativeAOT publish: the MSVC linker and Windows SDK (Visual Studio "Desktop development with C++" workload or the Build Tools).
 - For the installer: nothing to install. WiX 7 is restored from NuGet, and the projects accept the WiX 7 Open Source Maintenance Fee EULA (`AcceptEula=wix7`).
 - For the Analytics Worker: Node.js and npm.
