@@ -33,7 +33,8 @@ public sealed class FeedEndpointTests
 	[TestCase("https", "Basic invalid", null, HttpStatusCode.Unauthorized)]
 	[TestCase("https", "Basic a2V5Og==", null, HttpStatusCode.Unauthorized)]
 	[TestCase("https", "Basic a2V5OnNlY3JldA==", "https://other.test", HttpStatusCode.Forbidden)]
-	[TestCase("http", "Basic a2V5OnNlY3JldA==", null, HttpStatusCode.Forbidden)]
+	[TestCase("http", null, null, HttpStatusCode.Unauthorized)]
+	[TestCase("http", "Basic a2V5OnNlY3JldA==", "http://editor.test", HttpStatusCode.Forbidden)]
 	public async Task Connect_UntrustedRequest_RefusesBeforeStorage(string scheme, string? header, string? origin, HttpStatusCode expected)
 	{
 		var mocker = new AutoMocker(MockBehavior.Strict);
@@ -53,6 +54,11 @@ public sealed class FeedEndpointTests
 		using var response = await http.SendAsync(request);
 
 		Assert.That(response.StatusCode, Is.EqualTo(expected));
+		if (expected == HttpStatusCode.Unauthorized)
+		{
+			Assert.That(response.Headers.WwwAuthenticate.Single().Scheme, Is.EqualTo("Basic"));
+		}
+
 		mocker.GetMock<IR2ClientFactory>().VerifyNoOtherCalls();
 	}
 
@@ -265,8 +271,9 @@ public sealed class FeedEndpointTests
 		storage.VerifyNoOtherCalls();
 	}
 
-	[Test]
-	public async Task PrepareUpload_MountedEditor_ProvidesPublicScriptAndOneScopedUploadWithoutEditingFeed()
+	[TestCase("192.0.2.1", "/editor")]
+	[TestCase("192.0.2.2", "")]
+	public async Task PrepareUpload_ProxyTerminatesTls_UsesOnlyTrustedPrefixForPublicUrlsAndScopedUpload(string proxy, string prefix)
 	{
 		const string key = "Mods/Тест [1.0].zip";
 		const string type = "application/zip";
@@ -280,7 +287,7 @@ public sealed class FeedEndpointTests
 			.ReturnsAsync(new SignedUploadPart(new Uri("https://r2.test/signed"), new Dictionary<string, string> { ["If-None-Match"] = "*" }));
 		uploads.Setup(x => x.CompleteAsync(storage.Object, upload, It.Is<IReadOnlyList<string?>>(tags => tags.Single() == ETag),
 			true, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-		await using var app = await Start(mocker, proxy: "192.0.2.1");
+		await using var app = await Start(mocker, proxy);
 		await using var client = await Connect(app);
 		using var http = app.GetTestClient();
 
@@ -289,8 +296,8 @@ public sealed class FeedEndpointTests
 		var version = result["uploaderVersion"]!.GetValue<string>();
 		var script = result["uploaderUrl"]!.GetValue<string>();
 		var api = result["uploadUrl"]!.GetValue<string>();
-		Assert.That(script, Is.EqualTo($"https://editor.test/editor/uploader/{version}/feed-upload.py"));
-		Assert.That(api, Is.EqualTo("https://editor.test/editor/api/uploads"));
+		Assert.That(script, Is.EqualTo($"https://editor.test{prefix}/uploader/{version}/feed-upload.py"));
+		Assert.That(api, Is.EqualTo($"https://editor.test{prefix}/api/uploads"));
 		// The proxy strips the prefix before forwarding each request to the editor.
 		script = script.Replace("/editor/", "/", StringComparison.Ordinal);
 		api = api.Replace("/editor/", "/", StringComparison.Ordinal);
@@ -392,11 +399,11 @@ public sealed class FeedEndpointTests
 		Assert.That(abort.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
 	}
 
-	[TestCase("http", "/uploader/1.0.0/feed-upload.py", null, HttpStatusCode.Forbidden)]
-	[TestCase("http", "/api/uploads/start", null, HttpStatusCode.Forbidden)]
-	[TestCase("https", "/api/uploads/start", "https://other.test", HttpStatusCode.Forbidden)]
-	[TestCase("https", "/api/uploads/start", null, HttpStatusCode.Unauthorized)]
-	public async Task Upload_BasicCredentialsOrUntrustedOrigin_Refused(string scheme, string path, string? origin, HttpStatusCode expected)
+	[TestCase("http", null, HttpStatusCode.Unauthorized)]
+	[TestCase("http", "https://other.test", HttpStatusCode.Forbidden)]
+	[TestCase("https", "https://other.test", HttpStatusCode.Forbidden)]
+	[TestCase("https", null, HttpStatusCode.Unauthorized)]
+	public async Task Upload_BasicCredentialsOrUntrustedOrigin_Refused(string scheme, string? origin, HttpStatusCode expected)
 	{
 		await using var app = await Start(new AutoMocker(MockBehavior.Strict));
 		using var http = app.GetTestClient();
@@ -406,29 +413,25 @@ public sealed class FeedEndpointTests
 			http.DefaultRequestHeaders.Add("Origin", origin);
 		}
 
-		using var response = await http.PostAsync(new Uri($"{scheme}://editor.test{path}"), null);
+		using var response = await http.PostAsync(new Uri($"{scheme}://editor.test/api/uploads/start"), null);
 
 		Assert.That(response.StatusCode, Is.EqualTo(expected));
+		if (expected == HttpStatusCode.Unauthorized)
+		{
+			Assert.That(response.Headers.WwwAuthenticate.Single().Scheme, Is.EqualTo("Bearer"));
+		}
 	}
 
-	[TestCase("192.0.2.1", "/mcp", HttpStatusCode.Unauthorized)]
-	[TestCase("192.0.2.2", "/mcp", HttpStatusCode.Forbidden)]
-	[TestCase("192.0.2.1", "/api/uploads/start", HttpStatusCode.Unauthorized)]
-	[TestCase("192.0.2.2", "/api/uploads/start", HttpStatusCode.Forbidden)]
-	public async Task Connect_ForwardedHttps_OnlyTrustedProxyReachesAuthentication(string address, string path, HttpStatusCode expected)
+	[Test]
+	public async Task Browser_HttpRequest_RedirectsToHttps()
 	{
 		await using var app = await Start(new AutoMocker(MockBehavior.Strict));
+		using var http = app.GetTestClient();
 
-		var context = await app.GetTestServer().SendAsync(http =>
-		{
-			http.Connection.RemoteIpAddress = IPAddress.Parse(address);
-			http.Request.Scheme = "http";
-			http.Request.Method = "POST";
-			http.Request.Path = path;
-			http.Request.Headers["X-Forwarded-Proto"] = "https";
-		});
+		using var response = await http.GetAsync(new Uri("http://editor.test/"));
 
-		Assert.That(context.Response.StatusCode, Is.EqualTo((int)expected));
+		Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.TemporaryRedirect));
+		Assert.That(response.Headers.Location, Is.EqualTo(new Uri("https://editor.test/")));
 	}
 
 	private static async Task<WebApplication> Start(AutoMocker mocker, string? proxy = null)
@@ -439,6 +442,7 @@ public sealed class FeedEndpointTests
 		builder.Configuration["R2:BucketName"] = "bucket";
 		builder.Configuration["R2:FeedKey"] = "feed.json";
 		builder.Configuration["Mcp:KnownProxies:0"] = "192.0.2.1";
+		builder.Services.AddHttpsRedirection(options => options.HttpsPort = 443);
 		builder.Services.AddFeedEditor(builder.Configuration);
 		builder.Services.AddSingleton(mocker.GetMock<IR2ClientFactory>().Object);
 		builder.Services.AddSingleton(mocker.GetMock<IObjectUploadService>().Object);
@@ -448,6 +452,8 @@ public sealed class FeedEndpointTests
 			app.Use((context, next) =>
 			{
 				context.Connection.RemoteIpAddress = IPAddress.Parse(proxy);
+				context.Request.Scheme = "http";
+				context.Request.Headers.Origin = "https://editor.test";
 				context.Request.Headers["X-Forwarded-Prefix"] = "/editor";
 				return next(context);
 			});

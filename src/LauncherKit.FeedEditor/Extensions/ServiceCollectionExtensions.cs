@@ -40,9 +40,14 @@ public static class ServiceCollectionExtensions
 	internal static void MapFeedMcp(this WebApplication app)
 	{
 		const string path = "/mcp";
-		app.UseWhen(context => context.Request.Path.StartsWithSegments(path, StringComparison.OrdinalIgnoreCase)
+		static bool IsFeedRequest(HttpContext context) =>
+			context.Request.Path.StartsWithSegments(path, StringComparison.OrdinalIgnoreCase)
 			|| context.Request.Path.StartsWithSegments(UploadEndpoints.ApiPath, StringComparison.OrdinalIgnoreCase)
-			|| context.Request.Path.StartsWithSegments("/uploader", StringComparison.OrdinalIgnoreCase), branch =>
+			|| context.Request.Path.StartsWithSegments("/uploader", StringComparison.OrdinalIgnoreCase);
+
+		// The proxy can terminate TLS for feed clients without forwarding the public scheme.
+		app.UseWhen(context => !IsFeedRequest(context), branch => branch.UseHttpsRedirection());
+		app.UseWhen(IsFeedRequest, branch =>
 		{
 			branch.UseForwardedHeaders();
 			branch.UseMiddleware<FeedAccess>();

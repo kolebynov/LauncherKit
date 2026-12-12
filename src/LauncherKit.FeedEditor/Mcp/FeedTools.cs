@@ -108,7 +108,7 @@ internal sealed class FeedTools(IHttpContextAccessor accessor, IR2ClientFactory 
 
 		var context = accessor.HttpContext!;
 		var request = context.Request;
-		string Url(string path) => UriHelper.BuildAbsolute(request.Scheme, request.Host, request.PathBase, path);
+		string Url(string path) => UriHelper.BuildAbsolute(Uri.UriSchemeHttps, request.Host, request.PathBase, path);
 		try
 		{
 			var client = context.Features.Get<FeedAccess.Credentials>()!.Open(factory);

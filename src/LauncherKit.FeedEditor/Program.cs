@@ -16,7 +16,6 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.MapFeedMcp();
-app.UseHttpsRedirection();
 app.UseAntiforgery();
 app.MapStaticAssets();
 // Uploaded files go from the browser straight to R2 (S3PathField), so the circuit carries only the editor's own

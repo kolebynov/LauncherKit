@@ -13,8 +13,8 @@ internal sealed class FeedAccess(RequestDelegate next)
 		var authorization = request.Headers.Authorization;
 		request.Headers.Remove("Authorization");
 		context.Response.Headers.CacheControl = "no-store";
-		if (!request.IsHttps || (request.Headers.TryGetValue("Origin", out var origin)
-			&& !string.Equals(origin, $"https://{request.Host}", StringComparison.OrdinalIgnoreCase)))
+		if (request.Headers.TryGetValue("Origin", out var origin)
+			&& !string.Equals(origin, $"https://{request.Host}", StringComparison.OrdinalIgnoreCase))
 		{
 			context.Response.StatusCode = StatusCodes.Status403Forbidden;
 			return;
