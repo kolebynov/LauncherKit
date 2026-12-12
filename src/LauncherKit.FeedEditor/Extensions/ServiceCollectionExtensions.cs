@@ -1,3 +1,7 @@
+using System.Net;
+using Microsoft.AspNetCore.HttpOverrides;
+using ModelContextProtocol.AspNetCore;
+using LauncherKit.FeedEditor.Mcp;
 using LauncherKit.FeedEditor.Storage;
 
 namespace LauncherKit.FeedEditor.Extensions;
@@ -12,6 +16,31 @@ public static class ServiceCollectionExtensions
 			.ValidateOnStart();
 		services.AddSingleton<IR2ClientFactory, R2ClientFactory>();
 		services.AddScoped<FeedSession>();
+		services.AddHttpContextAccessor();
+		services.Configure<ForwardedHeadersOptions>(options =>
+		{
+			options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+			foreach (var proxy in configuration.GetSection("Mcp:KnownProxies").GetChildren())
+			{
+				options.KnownProxies.Add(IPAddress.Parse(proxy.Value!));
+			}
+		});
+		services.AddMcpServer(options => options.ServerInstructions = FeedGuidance.Instructions)
+			.WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
+			.WithRequestFilters(filters => filters.AddCallToolFilter(FeedTools.ValidateArguments))
+			.WithResources<FeedGuidance>()
+			.WithTools<FeedTools>();
 		return services;
+	}
+
+	internal static void MapFeedMcp(this WebApplication app)
+	{
+		const string path = "/mcp";
+		app.UseWhen(context => context.Request.Path.StartsWithSegments(path, StringComparison.OrdinalIgnoreCase), branch =>
+		{
+			branch.UseForwardedHeaders();
+			branch.UseMiddleware<FeedAccess>();
+		});
+		app.MapMcp(path);
 	}
 }

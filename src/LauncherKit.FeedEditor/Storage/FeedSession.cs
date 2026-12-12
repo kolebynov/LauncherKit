@@ -61,8 +61,6 @@ public sealed class FeedSession(IR2ClientFactory clientFactory, IOptions<R2Setti
 	/// </summary>
 	private static readonly TimeSpan UploadUrlLifetime = TimeSpan.FromHours(1);
 
-	private const string DefaultContentType = "application/json";
-
 	/// <summary>User metadata (<c>x-amz-meta-checksum-sha256</c>) holding the SHA-256 of an object's whole file.</summary>
 	private const string Sha256MetadataKey = "x-amz-meta-checksum-sha256";
 
@@ -160,22 +158,10 @@ public sealed class FeedSession(IR2ClientFactory clientFactory, IOptions<R2Setti
 		}
 
 		var json = Serialize();
-		var request = new PutObjectRequest
-		{
-			BucketName = _settings.BucketName,
-			Key = _settings.FeedKey,
-			ContentBody = json,
-			ContentType = stored.ContentType ?? DefaultContentType,
-			IfMatch = overwrite ? null : stored.ETag,
-			// R2 does not support streaming (chunked) SigV4 uploads; the feed is small enough to sign whole.
-			UseChunkEncoding = false,
-		};
-		request.Headers.CacheControl = stored.CacheControl;
-
 		PutObjectResponse response;
 		try
 		{
-			response = await client.PutObjectAsync(request, cancellationToken);
+			response = await stored.SaveAsync(client, _settings, json, overwrite, cancellationToken);
 		}
 		catch (AmazonS3Exception e) when (e.StatusCode == HttpStatusCode.PreconditionFailed)
 		{
@@ -397,15 +383,10 @@ public sealed class FeedSession(IR2ClientFactory clientFactory, IOptions<R2Setti
 
 	private async Task LoadAsync(IAmazonS3 client, CancellationToken cancellationToken)
 	{
-		string content;
 		StoredFeed stored;
 		try
 		{
-			using var response = await client.GetObjectAsync(
-				new GetObjectRequest { BucketName = _settings.BucketName, Key = _settings.FeedKey }, cancellationToken);
-			using var reader = new StreamReader(response.ResponseStream);
-			content = await reader.ReadToEndAsync(cancellationToken);
-			stored = new StoredFeed(string.Empty, response.ETag, response.Headers.ContentType, response.Headers.CacheControl);
+			stored = await StoredFeed.LoadAsync(client, _settings, cancellationToken);
 		}
 		catch (AmazonServiceException e) when (e.StatusCode == HttpStatusCode.NotFound)
 		{
@@ -423,7 +404,7 @@ public sealed class FeedSession(IR2ClientFactory clientFactory, IOptions<R2Setti
 		FeedModel feed;
 		try
 		{
-			feed = FeedJson.Deserialize(content);
+			feed = FeedJson.Deserialize(stored.Json);
 		}
 		catch (JsonException e)
 		{
@@ -463,7 +444,4 @@ public sealed class FeedSession(IR2ClientFactory clientFactory, IOptions<R2Setti
 		keys.Sort(StringComparer.Ordinal);
 		return keys;
 	}
-
-	/// <param name="Json">The feed as this editor serializes it, so unchanged feeds compare equal.</param>
-	private sealed record StoredFeed(string Json, string ETag, string? ContentType, string? CacheControl);
 }
