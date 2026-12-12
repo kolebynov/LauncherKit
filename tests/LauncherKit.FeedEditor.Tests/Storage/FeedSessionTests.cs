@@ -274,216 +274,60 @@ public sealed class FeedSessionTests
 	}
 
 	[Test]
-	public async Task StartUploadAsync_FileUpToPartSize_ReturnsSinglePutCoveringWholeFile()
+	public async Task CompleteUploadAsync_UploadSucceeded_InsertsKeyOnceInOrder()
 	{
 		// Arrange
 		var mocker = CreateMocker();
 		SetupStoredFeed(mocker, cacheControl: null);
+		var client = mocker.GetMock<IAmazonS3>();
+		var uploads = mocker.GetMock<IObjectUploadService>();
+		var upload = new ObjectUpload("Logos/new.png", 3, "image/png", null, [new UploadPart(1, 0, 3)]);
+		uploads.Setup(x => x.StartAsync(client.Object, upload.Key, 3, "image/png", CancellationToken.None)).ReturnsAsync(upload);
+		uploads.Setup(x => x.SignAsync(client.Object, upload, 1, false))
+			.ReturnsAsync(new SignedUploadPart(new Uri("https://signed"), new Dictionary<string, string>()));
+		string?[] etags = [null];
+		uploads.Setup(x => x.CompleteAsync(client.Object, upload, etags, false, CancellationToken.None)).Returns(Task.CompletedTask);
 		using var sut = mocker.CreateInstance<FeedSession>();
 		await sut.SignInAsync("key", "secret", CancellationToken.None);
 
 		// Act
-		var upload = await sut.StartUploadAsync("Logos/new.png", FeedSession.UploadPartSize, "image/png", CancellationToken.None);
-
-		// Assert
-		Assert.Multiple(() =>
-		{
-			Assert.That(upload.UploadId, Is.Null);
-			Assert.That(upload.ContentType, Is.EqualTo("image/png"));
-			Assert.That(upload.Parts, Is.EqualTo(new[] { new UploadPart(1, 0, FeedSession.UploadPartSize) }));
-		});
-	}
-
-	[Test]
-	public async Task StartUploadAsync_FileLargerThanPartSize_StartsMultipartUploadWithConsecutiveEqualParts()
-	{
-		// Arrange
-		var mocker = CreateMocker();
-		SetupStoredFeed(mocker, cacheControl: null);
-		const string Key = "Mods/big.7z";
-		const long Size = FeedSession.UploadPartSize;
-		mocker.GetMock<IAmazonS3>()
-			.Setup(x => x.InitiateMultipartUploadAsync(
-				It.Is<InitiateMultipartUploadRequest>(r => r.BucketName == Bucket && r.Key == Key && r.ContentType == null),
-				It.IsAny<CancellationToken>()))
-			.ReturnsAsync(new InitiateMultipartUploadResponse { UploadId = "upload-1" });
-		using var sut = mocker.CreateInstance<FeedSession>();
-		await sut.SignInAsync("key", "secret", CancellationToken.None);
-
-		// Act
-		var upload = await sut.StartUploadAsync(Key, (2 * Size) + 5, contentType: "", CancellationToken.None);
-
-		// Assert
-		Assert.Multiple(() =>
-		{
-			Assert.That(upload.UploadId, Is.EqualTo("upload-1"));
-			Assert.That(upload.Parts, Is.EqualTo(new[] { new UploadPart(1, 0, Size), new UploadPart(2, Size, Size), new UploadPart(3, 2 * Size, 5) }));
-		});
-	}
-
-	[Test]
-	public async Task StartUploadAsync_MultipartUploadRefused_ThrowsStorageExceptionNamingObject()
-	{
-		// Arrange
-		var mocker = CreateMocker();
-		SetupStoredFeed(mocker, cacheControl: null);
-		mocker.GetMock<IAmazonS3>()
-			.Setup(x => x.InitiateMultipartUploadAsync(It.IsAny<InitiateMultipartUploadRequest>(), It.IsAny<CancellationToken>()))
-			.ThrowsAsync(S3Error(HttpStatusCode.Forbidden));
-		using var sut = mocker.CreateInstance<FeedSession>();
-		await sut.SignInAsync("key", "secret", CancellationToken.None);
-
-		// Act & Assert
-		Assert.That(
-			async () => await sut.StartUploadAsync("Mods/big.7z", FeedSession.UploadPartSize + 1, null, CancellationToken.None),
-			Throws.TypeOf<FeedStorageException>().With.Message.Contains($"{Bucket}/Mods/big.7z"));
-	}
-
-	[Test]
-	public async Task GetUploadPartUrlAsync_SinglePut_SignsPutOfObjectWithItsContentType()
-	{
-		// Arrange
-		var mocker = CreateMocker();
-		SetupStoredFeed(mocker, cacheControl: null);
-		GetPreSignedUrlRequest? request = null;
-		mocker.GetMock<IAmazonS3>()
-			.Setup(x => x.GetPreSignedURLAsync(It.IsAny<GetPreSignedUrlRequest>()))
-			.Callback<GetPreSignedUrlRequest>(r => request = r)
-			.ReturnsAsync("https://signed");
-		using var sut = mocker.CreateInstance<FeedSession>();
-		await sut.SignInAsync("key", "secret", CancellationToken.None);
-		var upload = await sut.StartUploadAsync("Logos/new.png", 3, "image/png", CancellationToken.None);
-
-		// Act
-		var url = await sut.GetUploadPartUrlAsync(upload, 1);
+		var started = await sut.StartUploadAsync(upload.Key, 3, "image/png", CancellationToken.None);
+		var url = await sut.GetUploadPartUrlAsync(started, 1);
+		var before = sut.ObjectKeys;
+		await sut.CompleteUploadAsync(started, etags, CancellationToken.None);
 
 		// Assert
 		Assert.Multiple(() =>
 		{
 			Assert.That(url, Is.EqualTo("https://signed"));
-			Assert.That((request!.BucketName, request.Key, request.Verb), Is.EqualTo((Bucket, "Logos/new.png", HttpVerb.PUT)));
-			Assert.That(request.ContentType, Is.EqualTo("image/png"));
-			Assert.That(request.UploadId, Is.Null);
-			Assert.That(request.Expires, Is.GreaterThan(DateTime.UtcNow));
+			Assert.That(before, Is.EqualTo(new[] { FeedKey }));
+			Assert.That(sut.ObjectKeys, Is.EqualTo(new[] { upload.Key, FeedKey }));
 		});
 	}
 
 	[Test]
-	public async Task GetUploadPartUrlAsync_MultipartUpload_SignsPutOfThatPart()
+	public async Task CompleteUploadAsync_CompletionFailed_LeavesKeysUnchangedAndAllowsAbort()
 	{
 		// Arrange
 		var mocker = CreateMocker();
 		SetupStoredFeed(mocker, cacheControl: null);
 		var client = mocker.GetMock<IAmazonS3>();
-		client.Setup(x => x.InitiateMultipartUploadAsync(It.IsAny<InitiateMultipartUploadRequest>(), It.IsAny<CancellationToken>()))
-			.ReturnsAsync(new InitiateMultipartUploadResponse { UploadId = "upload-1" });
-		GetPreSignedUrlRequest? request = null;
-		client.Setup(x => x.GetPreSignedURLAsync(It.IsAny<GetPreSignedUrlRequest>()))
-			.Callback<GetPreSignedUrlRequest>(r => request = r)
-			.ReturnsAsync("https://signed");
+		var uploads = mocker.GetMock<IObjectUploadService>();
+		const long Size = ObjectUpload.PartSize;
+		var upload = new ObjectUpload("Big.7z", Size + 1, null, "upload-1", [new UploadPart(1, 0, Size), new UploadPart(2, Size, 1)]);
+		string?[] etags = ["\"part-1\"", null];
+		uploads.Setup(x => x.CompleteAsync(client.Object, upload, etags, false, CancellationToken.None))
+			.ThrowsAsync(new FeedStorageException("CORS"));
+		uploads.Setup(x => x.AbortAsync(client.Object, upload, CancellationToken.None)).Returns(Task.CompletedTask);
 		using var sut = mocker.CreateInstance<FeedSession>();
 		await sut.SignInAsync("key", "secret", CancellationToken.None);
-		var upload = await sut.StartUploadAsync("Mods/big.7z", FeedSession.UploadPartSize + 1, "application/x-7z-compressed", CancellationToken.None);
-
-		// Act
-		await sut.GetUploadPartUrlAsync(upload, 2);
-
-		// Assert
-		Assert.Multiple(() =>
-		{
-			Assert.That((request!.Key, request.Verb, request.UploadId, request.PartNumber), Is.EqualTo(("Mods/big.7z", HttpVerb.PUT, "upload-1", 2)));
-			// The part requests carry no content type; it was set when the upload started.
-			Assert.That(request.ContentType, Is.Null);
-		});
-	}
-
-	[Test]
-	public async Task CompleteUploadAsync_MultipartUpload_CompletesWithPartETagsAndAddsKeyInOrder()
-	{
-		// Arrange
-		var mocker = CreateMocker();
-		SetupStoredFeed(mocker, cacheControl: null);
-		var client = mocker.GetMock<IAmazonS3>();
-		client.Setup(x => x.InitiateMultipartUploadAsync(It.IsAny<InitiateMultipartUploadRequest>(), It.IsAny<CancellationToken>()))
-			.ReturnsAsync(new InitiateMultipartUploadResponse { UploadId = "upload-1" });
-		CompleteMultipartUploadRequest? complete = null;
-		client.Setup(x => x.CompleteMultipartUploadAsync(It.IsAny<CompleteMultipartUploadRequest>(), It.IsAny<CancellationToken>()))
-			.Callback<CompleteMultipartUploadRequest, CancellationToken>((r, _) => complete = r)
-			.ReturnsAsync(new CompleteMultipartUploadResponse());
-		using var sut = mocker.CreateInstance<FeedSession>();
-		await sut.SignInAsync("key", "secret", CancellationToken.None);
-		var upload = await sut.StartUploadAsync("Big.7z", FeedSession.UploadPartSize + 1, null, CancellationToken.None);
-
-		// Act
-		await sut.CompleteUploadAsync(upload, ["\"part-1\"", "\"part-2\""], CancellationToken.None);
-
-		// Assert
-		Assert.Multiple(() =>
-		{
-			Assert.That((complete!.BucketName, complete.Key, complete.UploadId), Is.EqualTo((Bucket, "Big.7z", "upload-1")));
-			Assert.That(complete.PartETags.Select(x => (x.PartNumber, x.ETag)), Is.EqualTo(new[] { (1, "\"part-1\""), (2, "\"part-2\"") }));
-			Assert.That(sut.ObjectKeys, Is.EqualTo(new[] { "Big.7z", FeedKey }));
-		});
-	}
-
-	[Test]
-	public async Task CompleteUploadAsync_PartETagNotExposed_ThrowsStorageExceptionNamingCorsWithoutCompletingOrAddingKey()
-	{
-		// Arrange
-		var mocker = CreateMocker();
-		SetupStoredFeed(mocker, cacheControl: null);
-		var client = mocker.GetMock<IAmazonS3>();
-		client.Setup(x => x.InitiateMultipartUploadAsync(It.IsAny<InitiateMultipartUploadRequest>(), It.IsAny<CancellationToken>()))
-			.ReturnsAsync(new InitiateMultipartUploadResponse { UploadId = "upload-1" });
-		using var sut = mocker.CreateInstance<FeedSession>();
-		await sut.SignInAsync("key", "secret", CancellationToken.None);
-		var upload = await sut.StartUploadAsync("Big.7z", FeedSession.UploadPartSize + 1, null, CancellationToken.None);
 
 		// Act & Assert
-		Assert.That(
-			async () => await sut.CompleteUploadAsync(upload, ["\"part-1\"", null], CancellationToken.None),
+		Assert.That(async () => await sut.CompleteUploadAsync(upload, etags, CancellationToken.None),
 			Throws.TypeOf<FeedStorageException>().With.Message.Contains("CORS"));
-		client.Verify(x => x.CompleteMultipartUploadAsync(It.IsAny<CompleteMultipartUploadRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+		await sut.AbortUploadAsync(upload);
+		uploads.Verify(x => x.AbortAsync(client.Object, upload, CancellationToken.None), Times.Once);
 		Assert.That(sut.ObjectKeys, Is.EqualTo(new[] { FeedKey }));
-	}
-
-	[Test]
-	public async Task CompleteUploadAsync_SinglePut_AddsKeyWithoutRequests()
-	{
-		// Arrange
-		var mocker = CreateMocker();
-		SetupStoredFeed(mocker, cacheControl: null);
-		using var sut = mocker.CreateInstance<FeedSession>();
-		await sut.SignInAsync("key", "secret", CancellationToken.None);
-		var upload = await sut.StartUploadAsync("Logos/new.png", 3, "image/png", CancellationToken.None);
-
-		// Act
-		await sut.CompleteUploadAsync(upload, [null], CancellationToken.None);
-
-		// Assert
-		Assert.That(sut.ObjectKeys, Is.EqualTo(new[] { "Logos/new.png", FeedKey }));
-	}
-
-	[Test]
-	public async Task AbortUploadAsync_AbortRefused_AbortsUploadWithoutThrowing()
-	{
-		// Arrange
-		var mocker = CreateMocker();
-		SetupStoredFeed(mocker, cacheControl: null);
-		var client = mocker.GetMock<IAmazonS3>();
-		client.Setup(x => x.InitiateMultipartUploadAsync(It.IsAny<InitiateMultipartUploadRequest>(), It.IsAny<CancellationToken>()))
-			.ReturnsAsync(new InitiateMultipartUploadResponse { UploadId = "upload-1" });
-		client.Setup(x => x.AbortMultipartUploadAsync(
-				It.Is<AbortMultipartUploadRequest>(r => r.BucketName == Bucket && r.Key == "Big.7z" && r.UploadId == "upload-1"),
-				It.IsAny<CancellationToken>()))
-			.ThrowsAsync(S3Error(HttpStatusCode.InternalServerError));
-		using var sut = mocker.CreateInstance<FeedSession>();
-		await sut.SignInAsync("key", "secret", CancellationToken.None);
-		var upload = await sut.StartUploadAsync("Big.7z", FeedSession.UploadPartSize + 1, null, CancellationToken.None);
-
-		// Act & Assert
-		Assert.That(async () => await sut.AbortUploadAsync(upload), Throws.Nothing);
-		client.Verify(x => x.AbortMultipartUploadAsync(It.IsAny<AbortMultipartUploadRequest>(), It.IsAny<CancellationToken>()), Times.Once);
 	}
 
 	[Test]

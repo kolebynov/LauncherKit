@@ -12,6 +12,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<EmbeddedResource Include="Uploader/feed-upload.py" LogicalName="feed-upload.py"/>
 		<InternalsVisibleTo Include="LauncherKit.FeedEditor.Tests"/>
 		<!-- Required for Moq/Castle to proxy internal interfaces in tests. -->
 		<InternalsVisibleTo Include="DynamicProxyGenAssembly2"/>

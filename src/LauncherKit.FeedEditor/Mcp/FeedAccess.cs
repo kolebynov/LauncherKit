@@ -20,6 +20,28 @@ internal sealed class FeedAccess(RequestDelegate next)
 			return;
 		}
 
+		if (request.Path.StartsWithSegments("/uploader", StringComparison.OrdinalIgnoreCase))
+		{
+			await next(context);
+			return;
+		}
+
+		if (request.Path.StartsWithSegments(UploadEndpoints.ApiPath, StringComparison.OrdinalIgnoreCase))
+		{
+			if (authorization.Count != 1 || !AuthenticationHeaderValue.TryParse(authorization[0], out var header)
+				|| !header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
+				|| header.Parameter is not { Length: 64 } ticket || !ticket.All(char.IsAsciiHexDigitUpper))
+			{
+				context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+				context.Response.Headers.WWWAuthenticate = "Bearer";
+				return;
+			}
+
+			context.Features.Set(new UploadAuthorization(ticket));
+			await next(context);
+			return;
+		}
+
 		if (authorization.Count != 1 || Parse(authorization[0]) is not { } credentials)
 		{
 			context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -55,6 +77,11 @@ internal sealed class FeedAccess(RequestDelegate next)
 		}
 
 		return new Credentials(Encoding.ASCII.GetString(bytes[..separator]), Encoding.ASCII.GetString(bytes[(separator + 1)..]));
+	}
+
+	internal sealed class UploadAuthorization(string ticket)
+	{
+		public string Ticket { get; } = ticket;
 	}
 
 	internal sealed class Credentials(string accessKeyId, string secretAccessKey)

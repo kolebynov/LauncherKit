@@ -1,7 +1,7 @@
 """Run the feed editor against a fake R2 bucket with stable data, to check editor changes without R2 credentials.
 
-The fake bucket is an in-memory S3 subset served on localhost (the requests FeedSession and the browser upload send:
-GetObject, HeadObject, PutObject with If-Match, ListObjectsV2, multipart uploads and CORS preflights; signatures are
+The fake bucket is an in-memory S3 subset served on localhost (editor, browser and Python uploader requests:
+GetObject, HeadObject, conditional writes, ListObjectsV2, multipart uploads and CORS preflights; signatures are
 not checked). Each run starts from the same data:
 
 - the feed under `feedV12.json` (--feed);
@@ -24,6 +24,7 @@ import subprocess
 import sys
 import threading
 import uuid
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import format_datetime
@@ -106,7 +107,7 @@ class StoredObject:
 class MultipartUpload:
     key: str
     content_type: str
-    parts: dict[int, bytes] = field(default_factory=dict)
+    parts: dict[int, StoredObject] = field(default_factory=dict)
 
 
 class Store:
@@ -181,8 +182,12 @@ class FakeR2Handler(BaseHTTPRequestHandler):
         self.store = store
         super().__init__(*args)
 
-    def log_message(self, format: str, *args) -> None:  # noqa: A002 - BaseHTTPRequestHandler's signature
-        print(f'[fake R2] {format % args}', flush=True)
+    def log_request(self, code='-', size='-') -> None:
+        print(f'[fake R2] {self.command} {self.path.partition("?")[0]} {code}', flush=True)
+
+    def log_message(self, format: str, *args) -> None:
+        # BaseHTTPRequestHandler errors can contain the entire signed request line.
+        print('[fake R2] HTTP protocol error', flush=True)
 
     def do_OPTIONS(self) -> None:
         # Browser uploads are cross-origin PUTs with a Content-Type, so they are preflighted.
@@ -217,7 +222,11 @@ class FakeR2Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         query = {name: values[0] for name, values in parse_qs(url.query, keep_blank_values=True).items()}
         bucket, _, key = unquote(url.path).lstrip('/').partition('/')
-        body = self.read_body()
+        length = int(self.headers.get('Content-Length') or 0)
+        body = self.rfile.read(length) if length else b''
+        if len(body) != length:
+            self.close_connection = True
+            return
         if self.access_key(query) == DENIED_ACCESS_KEY:
             return self.error(403, 'AccessDenied', 'Access denied.')
         if bucket != self.store.bucket:
@@ -230,7 +239,7 @@ class FakeR2Handler(BaseHTTPRequestHandler):
         elif method in ('GET', 'HEAD'):
             return self.get_object(key, head=method == 'HEAD')
         elif method == 'PUT' and 'uploadId' in query:
-            return self.upload_part(query['uploadId'], int(query['partNumber']), body)
+            return self.upload_part(key, query['uploadId'], int(query['partNumber']), body)
         elif method == 'PUT':
             return self.put_object(key, body)
         elif method == 'POST' and 'uploads' in query:
@@ -239,11 +248,7 @@ class FakeR2Handler(BaseHTTPRequestHandler):
             return self.complete_upload(key, query['uploadId'], body)
         elif method == 'DELETE' and 'uploadId' in query:
             return self.abort_upload(query['uploadId'])
-        self.error(501, 'NotImplemented', f'{method} {self.path} is not supported by the fake bucket.')
-
-    def read_body(self) -> bytes:
-        length = int(self.headers.get('Content-Length') or 0)
-        return self.rfile.read(length) if length else b''
+        self.error(501, 'NotImplemented', f'{method} is not supported by the fake bucket.')
 
     def access_key(self, query: dict[str, str]) -> str | None:
         # Header-signed requests carry "Credential=<key>/<scope>" in Authorization; presigned URLs in X-Amz-Credential.
@@ -297,6 +302,8 @@ class FakeR2Handler(BaseHTTPRequestHandler):
         with self.store.lock:
             if_match = self.headers.get('If-Match')
             current = self.store.objects.get(key)
+            if self.headers.get('If-None-Match') == '*' and current is not None:
+                return self.error(412, 'PreconditionFailed', 'The object already exists.')
             if if_match is not None and (current is None or current.etag != if_match):
                 return self.error(412, 'PreconditionFailed', 'At least one of the pre-conditions you specified did not hold.')
             self.store.objects[key] = stored
@@ -309,25 +316,39 @@ class FakeR2Handler(BaseHTTPRequestHandler):
         self.xml(200, f'<InitiateMultipartUploadResult xmlns="{S3_NAMESPACE}"><Bucket>{escape(self.store.bucket)}</Bucket>'
                       f'<Key>{escape(key)}</Key><UploadId>{upload_id}</UploadId></InitiateMultipartUploadResult>')
 
-    def upload_part(self, upload_id: str, number: int, body: bytes) -> None:
+    def upload_part(self, key: str, upload_id: str, number: int, body: bytes) -> None:
+        part = StoredObject(body, 'application/octet-stream')
         with self.store.lock:
             upload = self.store.uploads.get(upload_id)
-            if upload is None:
+            if upload is None or upload.key != key:
                 return self.error(404, 'NoSuchUpload', 'The specified multipart upload does not exist.')
-            upload.parts[number] = body
-        self.empty(200, f'"{hashlib.md5(body).hexdigest()}"')
+            upload.parts[number] = part
+        self.empty(200, part.etag)
 
     def complete_upload(self, key: str, upload_id: str, body: bytes) -> None:
-        numbers = [int(number) for number in re.findall(rb'<PartNumber>(\d+)</PartNumber>', body)]
+        try:
+            parts = ET.fromstring(body).findall('{*}Part')
+            numbers = [int(part.findtext('{*}PartNumber', '')) for part in parts]
+        except (ET.ParseError, ValueError):
+            return self.error(400, 'MalformedXML', 'Expected a multipart completion document.')
+        if not numbers or numbers != sorted(set(numbers)):
+            return self.error(400, 'InvalidPartOrder', 'Expected parts in ascending order.')
         with self.store.lock:
-            upload = self.store.uploads.pop(upload_id, None)
-            if upload is None:
+            upload = self.store.uploads.get(upload_id)
+            if upload is None or upload.key != key:
                 return self.error(404, 'NoSuchUpload', 'The specified multipart upload does not exist.')
-            if any(number not in upload.parts for number in numbers):
-                return self.error(400, 'InvalidPart', 'One or more of the specified parts could not be found.')
-            parts = [upload.parts[number] for number in numbers]
-            digest = hashlib.md5(b''.join(hashlib.md5(part).digest() for part in parts)).hexdigest()
-            stored = StoredObject(b''.join(parts), upload.content_type, etag=f'"{digest}-{len(parts)}"')
+            if self.headers.get('If-None-Match') == '*' and key in self.store.objects:
+                return self.error(412, 'PreconditionFailed', 'The object already exists.')
+            ordered = []
+            for number, part in zip(numbers, parts):
+                stored_part = upload.parts.get(number)
+                if stored_part is None or part.findtext('{*}ETag', '').strip('"') != stored_part.etag.strip('"'):
+                    return self.error(400, 'InvalidPart', 'Missing part or incorrect ETag.')
+                ordered.append(stored_part)
+            digest = hashlib.md5(b''.join(bytes.fromhex(part.etag.strip('"')) for part in ordered)).hexdigest()
+            stored = StoredObject(b''.join(part.body for part in ordered), upload.content_type,
+                                  etag=f'"{digest}-{len(ordered)}"')
+            del self.store.uploads[upload_id]
             self.store.objects[key] = stored
         self.xml(200, f'<CompleteMultipartUploadResult xmlns="{S3_NAMESPACE}"><Bucket>{escape(self.store.bucket)}</Bucket>'
                       f'<Key>{escape(key)}</Key><ETag>{escape(stored.etag)}</ETag></CompleteMultipartUploadResult>')

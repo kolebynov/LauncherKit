@@ -15,11 +15,15 @@ public static class ServiceCollectionExtensions
 			.ValidateDataAnnotations()
 			.ValidateOnStart();
 		services.AddSingleton<IR2ClientFactory, R2ClientFactory>();
+		services.AddSingleton<IObjectUploadService, ObjectUploadService>();
+		services.AddSingleton(TimeProvider.System);
+		services.AddSingleton<UploadTickets>();
+		services.AddHostedService(provider => provider.GetRequiredService<UploadTickets>());
 		services.AddScoped<FeedSession>();
 		services.AddHttpContextAccessor();
 		services.Configure<ForwardedHeadersOptions>(options =>
 		{
-			options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+			options.ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedPrefix;
 			foreach (var proxy in configuration.GetSection("Mcp:KnownProxies").GetChildren())
 			{
 				options.KnownProxies.Add(IPAddress.Parse(proxy.Value!));
@@ -36,11 +40,14 @@ public static class ServiceCollectionExtensions
 	internal static void MapFeedMcp(this WebApplication app)
 	{
 		const string path = "/mcp";
-		app.UseWhen(context => context.Request.Path.StartsWithSegments(path, StringComparison.OrdinalIgnoreCase), branch =>
+		app.UseWhen(context => context.Request.Path.StartsWithSegments(path, StringComparison.OrdinalIgnoreCase)
+			|| context.Request.Path.StartsWithSegments(UploadEndpoints.ApiPath, StringComparison.OrdinalIgnoreCase)
+			|| context.Request.Path.StartsWithSegments("/uploader", StringComparison.OrdinalIgnoreCase), branch =>
 		{
 			branch.UseForwardedHeaders();
 			branch.UseMiddleware<FeedAccess>();
 		});
 		app.MapMcp(path);
+		UploadEndpoints.Map(app);
 	}
 }

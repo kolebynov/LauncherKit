@@ -45,22 +45,13 @@ public sealed class FeedStorageException : Exception
 /// The signed-in user's R2 client and the feed being edited. Scoped, so in Blazor Server each browser circuit has
 /// its own session and the credentials never leave server memory.
 /// </summary>
-public sealed class FeedSession(IR2ClientFactory clientFactory, IOptions<R2Settings> settings, ILogger<FeedSession> logger)
+public sealed class FeedSession(
+	IR2ClientFactory clientFactory,
+	IObjectUploadService uploads,
+	IOptions<R2Settings> settings,
+	ILogger<FeedSession> logger)
 	: IDisposable
 {
-	/// <summary>
-	/// Size of every part of a multipart upload except the last; a file up to this size is uploaded in one request.
-	/// R2 requires equal-sized parts and limits the size of a single upload request, so big files are sent in parts,
-	/// which the browser also sends several at a time.
-	/// </summary>
-	public const long UploadPartSize = 64L * 1024 * 1024;
-
-	/// <summary>
-	/// How long a presigned part URL stays valid. R2 checks it when the request starts, and each URL is requested just
-	/// before its part is sent, so it only has to outlive the wait for the request to start.
-	/// </summary>
-	private static readonly TimeSpan UploadUrlLifetime = TimeSpan.FromHours(1);
-
 	/// <summary>User metadata (<c>x-amz-meta-checksum-sha256</c>) holding the SHA-256 of an object's whole file.</summary>
 	private const string Sha256MetadataKey = "x-amz-meta-checksum-sha256";
 
@@ -182,42 +173,11 @@ public sealed class FeedSession(IR2ClientFactory clientFactory, IOptions<R2Setti
 	/// Starts uploading a <paramref name="length"/>-byte file to the bucket as <paramref name="key"/>, replacing an
 	/// existing object. The browser then sends each part to the URL from <see cref="GetUploadPartUrlAsync"/>, so the
 	/// file never passes through the server, and the upload ends with <see cref="CompleteUploadAsync"/> or
-	/// <see cref="AbortUploadAsync"/>. A file bigger than <see cref="UploadPartSize"/> starts a multipart upload.
+	/// <see cref="AbortUploadAsync"/>. A file bigger than <see cref="ObjectUpload.PartSize"/> starts a multipart upload.
 	/// </summary>
 	/// <exception cref="FeedStorageException">R2 refused to start the multipart upload.</exception>
-	public async Task<ObjectUpload> StartUploadAsync(string key, long length, string? contentType, CancellationToken cancellationToken)
-	{
-		ArgumentException.ThrowIfNullOrWhiteSpace(key);
-		ArgumentOutOfRangeException.ThrowIfNegative(length);
-		var client = GetClient();
-		contentType = string.IsNullOrEmpty(contentType) ? null : contentType;
-		if (length <= UploadPartSize)
-		{
-			return new ObjectUpload(key, length, contentType, UploadId: null, [new UploadPart(1, 0, length)]);
-		}
-
-		InitiateMultipartUploadResponse response;
-		try
-		{
-			response = await client.InitiateMultipartUploadAsync(
-				new InitiateMultipartUploadRequest { BucketName = _settings.BucketName, Key = key, ContentType = contentType },
-				cancellationToken);
-		}
-		catch (Exception e) when (e is AmazonServiceException or AmazonClientException or HttpRequestException or IOException)
-		{
-			throw UploadFailed(key, e);
-		}
-
-		var partCount = (int)((length + UploadPartSize - 1) / UploadPartSize);
-		var parts = new UploadPart[partCount];
-		for (var i = 0; i < partCount; i++)
-		{
-			var offset = i * UploadPartSize;
-			parts[i] = new UploadPart(i + 1, offset, Math.Min(UploadPartSize, length - offset));
-		}
-
-		return new ObjectUpload(key, length, contentType, response.UploadId, parts);
-	}
+	public Task<ObjectUpload> StartUploadAsync(string key, long length, string? contentType, CancellationToken cancellationToken) =>
+		uploads.StartAsync(GetClient(), key, length, contentType, cancellationToken);
 
 	/// <summary>
 	/// A presigned URL the browser sends part <paramref name="partNumber"/> of <paramref name="upload"/> to with
@@ -225,38 +185,8 @@ public sealed class FeedSession(IR2ClientFactory clientFactory, IOptions<R2Setti
 	/// response header, which <see cref="CompleteUploadAsync"/> needs for every part of a multipart upload.
 	/// </summary>
 	/// <exception cref="FeedStorageException">The URL could not be signed.</exception>
-	public async Task<string> GetUploadPartUrlAsync(ObjectUpload upload, int partNumber)
-	{
-		ArgumentOutOfRangeException.ThrowIfLessThan(partNumber, 1);
-		ArgumentOutOfRangeException.ThrowIfGreaterThan(partNumber, upload.Parts.Count);
-		var request = new GetPreSignedUrlRequest
-		{
-			BucketName = _settings.BucketName,
-			Key = upload.Key,
-			Verb = HttpVerb.PUT,
-			Expires = DateTime.UtcNow.Add(UploadUrlLifetime),
-			// The SDK signs https URLs unless told otherwise; follow the configured endpoint (e.g. a local S3 server).
-			Protocol = _settings.ServiceUrl.Scheme == Uri.UriSchemeHttp ? Protocol.HTTP : Protocol.HTTPS,
-		};
-		if (upload.UploadId is null)
-		{
-			request.ContentType = upload.ContentType;
-		}
-		else
-		{
-			request.UploadId = upload.UploadId;
-			request.PartNumber = partNumber;
-		}
-
-		try
-		{
-			return await GetClient().GetPreSignedURLAsync(request);
-		}
-		catch (AmazonClientException e)
-		{
-			throw UploadFailed(upload.Key, e);
-		}
-	}
+	public async Task<string> GetUploadPartUrlAsync(ObjectUpload upload, int partNumber) =>
+		(await uploads.SignAsync(GetClient(), upload, partNumber, createOnly: false)).Url.OriginalString;
 
 	/// <summary>
 	/// Finishes <paramref name="upload"/> once the browser has sent every part, and adds its key to
@@ -268,33 +198,7 @@ public sealed class FeedSession(IR2ClientFactory clientFactory, IOptions<R2Setti
 	/// </exception>
 	public async Task CompleteUploadAsync(ObjectUpload upload, IReadOnlyList<string?> partETags, CancellationToken cancellationToken)
 	{
-		ArgumentOutOfRangeException.ThrowIfNotEqual(partETags.Count, upload.Parts.Count);
-		var client = GetClient();
-		if (upload.UploadId is { } uploadId)
-		{
-			if (partETags.Any(string.IsNullOrEmpty))
-			{
-				throw new FeedStorageException(
-					$"R2 не вернул ETag частей {_settings.BucketName}/{upload.Key}: добавьте ETag в ExposeHeaders CORS-правил бакета.");
-			}
-
-			try
-			{
-				await client.CompleteMultipartUploadAsync(
-					new CompleteMultipartUploadRequest
-					{
-						BucketName = _settings.BucketName,
-						Key = upload.Key,
-						UploadId = uploadId,
-						PartETags = [.. upload.Parts.Select(x => new PartETag(x.Number, partETags[x.Number - 1]))],
-					},
-					cancellationToken);
-			}
-			catch (Exception e) when (e is AmazonServiceException or AmazonClientException or HttpRequestException or IOException)
-			{
-				throw UploadFailed(upload.Key, e);
-			}
-		}
+		await uploads.CompleteAsync(GetClient(), upload, partETags, createOnly: false, cancellationToken);
 
 		if (!ObjectKeys.Contains(upload.Key, StringComparer.Ordinal))
 		{
@@ -309,26 +213,8 @@ public sealed class FeedSession(IR2ClientFactory clientFactory, IOptions<R2Setti
 	/// Discards a failed or cancelled upload. R2 drops the parts of an aborted multipart upload; a single <c>PUT</c>
 	/// has nothing to discard. Failures are only logged, since the upload has already failed.
 	/// </summary>
-	public async Task AbortUploadAsync(ObjectUpload upload)
-	{
-		if (upload.UploadId is not { } uploadId || _client is not { } client)
-		{
-			return;
-		}
-
-		try
-		{
-			// No caller token: a cancelled upload must still be aborted.
-			await client.AbortMultipartUploadAsync(
-				new AbortMultipartUploadRequest { BucketName = _settings.BucketName, Key = upload.Key, UploadId = uploadId },
-				CancellationToken.None);
-		}
-		catch (Exception e) when (e is AmazonServiceException or AmazonClientException or HttpRequestException or IOException)
-		{
-			// R2 also removes abandoned multipart uploads after a week.
-			logger.LogWarning(e, "Failed to abort the multipart upload {UploadId} of {Bucket}/{Key}", uploadId, _settings.BucketName, upload.Key);
-		}
-	}
+	public Task AbortUploadAsync(ObjectUpload upload) =>
+		_client is { } client ? uploads.AbortAsync(client, upload, CancellationToken.None) : Task.CompletedTask;
 
 	/// <summary>
 	/// The SHA-256 (uppercase hex, the form feed hashes use) of the object <paramref name="key"/> from its
@@ -416,9 +302,6 @@ public sealed class FeedSession(IR2ClientFactory clientFactory, IOptions<R2Setti
 		ObjectKeys = objectKeys;
 		_stored = stored with { Json = Serialize() };
 	}
-
-	private FeedStorageException UploadFailed(string key, Exception e) =>
-		new($"Не удалось загрузить файл {_settings.BucketName}/{key}: {e.Message}", e);
 
 	private async Task<IReadOnlyList<string>> ListObjectKeysAsync(IAmazonS3 client, CancellationToken cancellationToken)
 	{

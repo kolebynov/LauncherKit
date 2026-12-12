@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Net;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Amazon.Runtime;
 using Amazon.S3;
+using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -14,7 +16,8 @@ using LauncherKit.FeedEditor.Storage;
 
 namespace LauncherKit.FeedEditor.Mcp;
 
-internal sealed class FeedTools(IHttpContextAccessor accessor, IR2ClientFactory factory, IOptions<R2Settings> settings, ILogger<FeedTools> logger)
+internal sealed class FeedTools(IHttpContextAccessor accessor, IR2ClientFactory factory, IOptions<R2Settings> settings,
+	UploadTickets tickets, ILogger<FeedTools> logger)
 {
 	private const string Conflict = "Feed changed. Read it again and reconsider the patch against the new etag.";
 	private static readonly JsonSerializerOptions StoredJson = new()
@@ -38,6 +41,13 @@ internal sealed class FeedTools(IHttpContextAccessor accessor, IR2ClientFactory 
 				|| (arguments.TryGetValue("dryRun", out var dryRun) && dryRun.ValueKind is not (JsonValueKind.True or JsonValueKind.False)))
 			{
 				return Error("Expected etag (string), operations (nonempty array) and optional dryRun (boolean). No other arguments are accepted.");
+			}
+		}
+		else if (parameters?.Name == "prepare_upload")
+		{
+			if (arguments is not { Count: 1 } || !arguments.TryGetValue("s3Path", out var key) || key.ValueKind != JsonValueKind.String)
+			{
+				return Error("Expected only s3Path (string).");
 			}
 		}
 		else if (parameters?.Name is "browse_feed" or "read_feed" or "get_feed_schema")
@@ -82,6 +92,38 @@ internal sealed class FeedTools(IHttpContextAccessor accessor, IR2ClientFactory 
 		catch (ArgumentException e)
 		{
 			return Error(e.Message);
+		}
+	}
+
+	[McpServerTool(Name = "prepare_upload", Destructive = false, ReadOnly = false)]
+	[Description("Prepare one create-only upload to a bucket-relative s3Path. Read feed:content first. Keep the ticket secret. Does not edit the feed.")]
+	public async Task<CallToolResult> PrepareUpload(string s3Path, CancellationToken cancellationToken)
+	{
+		if (string.IsNullOrWhiteSpace(s3Path) || Encoding.UTF8.GetByteCount(s3Path) > 1024
+			|| s3Path == settings.Value.FeedKey || s3Path.AsSpan().ContainsAny("\\:?#%") || s3Path.Any(char.IsControl)
+			|| s3Path.Split('/').Any(segment => segment is "" or "." or ".." || segment.AsSpan().Trim().Length != segment.Length))
+		{
+			return Error("Expected a safe bucket-relative file path of at most 1024 UTF-8 bytes, different from the feed key.");
+		}
+
+		var context = accessor.HttpContext!;
+		var request = context.Request;
+		string Url(string path) => UriHelper.BuildAbsolute(request.Scheme, request.Host, request.PathBase, path);
+		try
+		{
+			var client = context.Features.Get<FeedAccess.Credentials>()!.Open(factory);
+			var ticket = await tickets.PrepareAsync(client, s3Path, cancellationToken);
+			return Result(new JsonObject
+			{
+				["uploaderVersion"] = UploadEndpoints.Version,
+				["uploaderUrl"] = Url(UploadEndpoints.ScriptPath),
+				["uploadUrl"] = Url(UploadEndpoints.ApiPath),
+				["ticket"] = ticket,
+			});
+		}
+		catch (Exception e) when (UploadEndpoints.IsUploadFailure(e, cancellationToken))
+		{
+			return Error(UploadEndpoints.Describe(e).Message);
 		}
 	}
 
