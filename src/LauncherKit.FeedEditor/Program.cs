@@ -15,6 +15,7 @@ if (!app.Environment.IsDevelopment())
 	app.UseHsts();
 }
 
+app.MapFeedMcp();
 app.UseHttpsRedirection();
 app.UseAntiforgery();
 app.MapStaticAssets();

@@ -3,6 +3,7 @@
 		<Content Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest"/>
 	</ItemGroup>
 	<ItemGroup>
+		<PackageReference Include="Microsoft.AspNetCore.TestHost"/>
 		<ProjectReference Include="..\..\src\LauncherKit.FeedEditor\LauncherKit.FeedEditor.csproj"/>
 		<!-- The launcher's feed model is the contract the editor's output must satisfy. -->
 		<ProjectReference Include="..\..\src\LauncherKit.Core\LauncherKit.Core.csproj"/>
