@@ -87,4 +87,11 @@ public interface IModOrganizerService
 	/// does not throw but is returned in <see cref="DeletedSavesInfo.Error"/> with what was deleted before it.
 	/// </returns>
 	Task<DeletedSavesInfo> DeleteOldSaves(int savesToKeep, CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Reads the selected profile and where its saves are (see <see cref="SavesLocation"/>). Throws
+	/// <see cref="Exceptions.ProfileNotFoundException"/> when the selected profile is not a valid existing profile with
+	/// <c>settings.ini</c>.
+	/// </summary>
+	Task<SavesLocation> GetSavesLocation(CancellationToken cancellationToken);
 }

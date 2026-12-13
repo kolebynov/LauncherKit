@@ -136,6 +136,7 @@ public static class ServiceCollectionExtensions
 		services.TryAddScoped<IInstallationService, InstallationService>();
 		services.TryAddScoped<IPrerequisitesAppTaskProvider, PrerequisitesAppTaskProvider>();
 		services.TryAddScoped<IModOrganizerService, ModOrganizerService>();
+		services.TryAddScoped<ISavesService, SavesService>();
 		services.TryAddScoped<ISettingsService, SettingsService>();
 		services.TryAddScoped<IUpdateProvider, UpdateProvider>();
 

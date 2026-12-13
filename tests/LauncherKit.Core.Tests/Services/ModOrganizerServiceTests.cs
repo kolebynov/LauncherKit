@@ -474,6 +474,53 @@ public sealed class ModOrganizerServiceTests
 		Assert.That(File.Exists(Path.Combine(savesDirectory, "Save 1.ess")), Is.True);
 	}
 
+	[TestCase("LocalSaves=true", true)]
+	[TestCase("LocalSaves=false", false)]
+	[TestCase("", false)]
+	public async Task GetSavesLocation_SelectedProfile_ReturnsItsLocalOrTheSharedSavesDirectory(string generalSetting, bool isLocal)
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		SetupWithRealFileDeletion(mocker, temp.Path);
+		var documents = Path.Combine(temp.Path, "Documents");
+		mocker.GetMock<IFileSystemUtils>().Setup(x => x.GetSpecialFolderPath(Environment.SpecialFolder.MyDocuments)).Returns(documents);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		CreateProfile(temp.Path, "STB", "LocalSaves=true");
+		// Created last, so it is the selected profile; its stale local saves directory exists either way.
+		var savesDirectory = CreateProfile(temp.Path, "Second", generalSetting);
+
+		// Act
+		var location = await sut.GetSavesLocation(CancellationToken.None);
+
+		// Assert
+		var expectedDirectory = isLocal
+			? savesDirectory
+			: Path.Combine(documents, "My Games", "Skyrim Special Edition", "Saves");
+		Assert.That(location, Is.EqualTo(new SavesLocation("Second", expectedDirectory, isLocal)));
+	}
+
+	[TestCase("Missing")]
+	[TestCase("..")]
+	[TestCase("")]
+	public void GetSavesLocation_SelectedProfileNotFound_Throws(string selected)
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		SetupWithRealFileDeletion(mocker, temp.Path);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var modOrganizerDirectory = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(
+			CreateProfile(temp.Path, "STB", "LocalSaves=true"))))!;
+		File.WriteAllText(Path.Combine(modOrganizerDirectory, "ModOrganizer.ini"),
+			$"[General]\nselected_profile=@ByteArray({selected})\n");
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.GetSavesLocation(CancellationToken.None),
+			Throws.TypeOf<ProfileNotFoundException>().With.Property(nameof(ProfileNotFoundException.Profile)).EqualTo(selected));
+	}
+
 	private static void SetupWithRealModListEdits(AutoMocker mocker, string skyrimDirectory)
 	{
 		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = skyrimDirectory });

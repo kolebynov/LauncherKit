@@ -15,6 +15,7 @@ public sealed class ExceptionTexts(IStringLocalizer<DesktopStrings> strings)
 		ModDeletionException e => strings[DesktopStrings.ExceptionDeleteMod, e.ModName],
 		SaveDeletionException e => strings[DesktopStrings.ExceptionDeleteSave, e.FileName],
 		LocalSavesDisabledException e => strings[DesktopStrings.ExceptionLocalSavesDisabled, e.Profile],
+		ProfileNotFoundException e => strings[DesktopStrings.ExceptionProfileNotFound, e.Profile],
 		DuplicatePluginException e => strings[DesktopStrings.ExceptionDuplicatePlugin, e.PluginName],
 		StoredFileInUseException e => strings[DesktopStrings.ExceptionStoredFileInUse, e.Path],
 		StoredFileAccessDeniedException e => strings[DesktopStrings.ExceptionStoredFileAccessDenied, e.Path],
