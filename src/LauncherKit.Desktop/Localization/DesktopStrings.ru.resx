@@ -42,6 +42,7 @@
 	<data name="ExceptionModDependencyUnavailable" xml:space="preserve"><value>Не удалось установить ни один из модов, необходимых для {0}. {1}</value></data>
 	<data name="ExceptionModOrganizerRunning" xml:space="preserve"><value>Обнаружен запущенный экземпляр Mod Organizer. Закройте его и повторите операцию.</value></data>
 	<data name="ExceptionModpackNotInstalled" xml:space="preserve"><value>Сборка не установлена</value></data>
+	<data name="ExceptionProfileNotFound" xml:space="preserve"><value>Профиль Mod Organizer {0} не найден. Выберите существующий профиль в Mod Organizer.</value></data>
 	<data name="ExceptionNotEnoughSpace" xml:space="preserve"><value>На диске {0} недостаточно места для проведения операции. Требуется {1}, доступно {2}.
 Освободите место или измените путь до папки данных лаунчера на другой диск в настройках.</value></data>
 	<data name="ExceptionOAuth" xml:space="preserve"><value>Не удалось войти через {0}: {1}.</value></data>

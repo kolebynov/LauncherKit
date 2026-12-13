@@ -42,6 +42,7 @@ public sealed class DesktopStrings
 	public const string ExceptionModOrganizerRunning = nameof(ExceptionModOrganizerRunning);
 	public const string ExceptionModpackNotInstalled = nameof(ExceptionModpackNotInstalled);
 	public const string ExceptionNotEnoughSpace = nameof(ExceptionNotEnoughSpace);
+	public const string ExceptionProfileNotFound = nameof(ExceptionProfileNotFound);
 	public const string ExceptionOAuth = nameof(ExceptionOAuth);
 	public const string ExceptionOAuthCancelled = nameof(ExceptionOAuthCancelled);
 	public const string ExceptionOAuthPort = nameof(ExceptionOAuthPort);

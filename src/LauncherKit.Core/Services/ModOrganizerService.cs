@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using System.Buffers;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -25,8 +26,7 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 
 	private readonly string _userModsSeparator;
 
-	private const string SaveExtension = ".ess";
-	private const string CoSaveExtension = ".skse";
+	private static readonly SearchValues<char> InvalidFileNameChars = SearchValues.Create(Path.GetInvalidFileNameChars());
 
 	private readonly ILogger<ModOrganizerService> _logger;
 	private readonly IProcessRunner _processRunner;
@@ -394,12 +394,8 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 
 		var profile = await GetSelectedProfile(cancellationToken);
 		var profileDirectory = Path.Combine(_profilesDirectory, profile);
-		var settingsPath = Path.Combine(profileDirectory, "settings.ini");
 		// Without local saves the game writes into the shared Documents directory, not into the profile.
-		var localSaves = File.Exists(settingsPath) &&
-		                 bool.TryParse(_fileIniDataParser.ReadFile(settingsPath, Encoding.UTF8)["General"]["LocalSaves"],
-			                 out var value) && value;
-		if (!localSaves)
+		if (!IsLocalSavesEnabled(Path.Combine(profileDirectory, "settings.ini")))
 		{
 			throw new LocalSavesDisabledException(profile);
 		}
@@ -411,15 +407,9 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 			return default;
 		}
 
-		var files = savesDirectory.GetFiles("*", new EnumerationOptions { MatchType = MatchType.Simple });
-		var saves = files
-			.Where(x => x.Extension.Equals(SaveExtension, StringComparison.OrdinalIgnoreCase))
-			.OrderByDescending(x => x.LastWriteTimeUtc)
-			.ThenByDescending(x => x.Name, StringComparer.OrdinalIgnoreCase)
-			.ToArray();
-		var coSaves = files
-			.Where(x => x.Extension.Equals(CoSaveExtension, StringComparison.OrdinalIgnoreCase))
-			.ToDictionary(x => Path.GetFileNameWithoutExtension(x.Name), StringComparer.OrdinalIgnoreCase);
+		var files = SaveFiles.GetFiles(savesDirectory);
+		var saves = SaveFiles.GetSavesNewestFirst(files).ToArray();
+		var coSaves = SaveFiles.GetCoSavesByName(files);
 
 		// Every file written before the oldest kept save (its game file or co-save, whichever is older) is old,
 		// including co-saves whose game file is missing or named differently.
@@ -491,6 +481,28 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 
 		return new DeletedSavesInfo(deletedCount, freedBytes, null);
 	}
+
+	public async Task<SavesLocation> GetSavesLocation(CancellationToken cancellationToken)
+	{
+		var profile = await GetSelectedProfile(cancellationToken);
+		var profileDirectory = Path.Combine(_profilesDirectory, profile);
+		var settingsPath = Path.Combine(profileDirectory, "settings.ini");
+		if (profile.Length == 0 || profile is "." or ".." || profile.AsSpan().ContainsAny(InvalidFileNameChars) ||
+		    !File.Exists(settingsPath))
+		{
+			throw new ProfileNotFoundException(profile);
+		}
+
+		return IsLocalSavesEnabled(settingsPath)
+			? new SavesLocation(profile, Path.Combine(profileDirectory, "saves"), true)
+			: new SavesLocation(profile, Path.Combine(_fileSystemUtils.GetSpecialFolderPath(Environment.SpecialFolder.MyDocuments),
+				"My Games", "Skyrim Special Edition", "Saves"), false);
+	}
+
+	// The shared parser keeps per-parse state, so save discovery must not race with queued INI work.
+	private static bool IsLocalSavesEnabled(string settingsPath) =>
+		File.Exists(settingsPath) &&
+		bool.TryParse(new FileIniDataParser().ReadFile(settingsPath, Encoding.UTF8)["General"]["LocalSaves"], out var value) && value;
 
 	private async Task<string> GetSelectedProfile(CancellationToken cancellationToken)
 	{
