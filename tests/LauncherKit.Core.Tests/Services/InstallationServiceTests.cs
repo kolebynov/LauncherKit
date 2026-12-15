@@ -425,6 +425,84 @@ public sealed class InstallationServiceTests
 	}
 
 	[Test]
+	public void ModpackRemoval_Changes_ExposeCompleteQueueAndRefreshedVersion()
+	{
+		// Arrange
+		using var events = new Subject<AppTaskQueue.Event>();
+		var mocker = CreateMocker(events);
+		var refreshed = false;
+		mocker.GetMock<IModpackVersionProvider>().Setup(x => x.RefreshInstalledModpackVersion()).Callback(() => refreshed = true);
+		using var sut = mocker.CreateInstance<InstallationService>();
+		var snapshots = new List<(InstallationChange Change, IReadOnlyList<QueuedInstallation> Queue, bool Refreshed)>();
+		using var subscription = sut.Changes.Subscribe(change => snapshots.Add((change, sut.QueuedInstallations, refreshed)));
+		var removal = Task(AppTaskProvider.UninstallModpackTaskId);
+		var uninstall = QueuedInstallation.ModpackUninstall.Instance;
+		var modpack = QueuedInstallation.Modpack.Instance;
+
+		// Act
+		events.OnNext(new AppTaskQueue.Event.TaskQueued(removal));
+		events.OnNext(new AppTaskQueue.Event.TaskCompleted(removal));
+
+		// Assert
+		Assert.That(snapshots.Select(x => x.Change), Is.EqualTo(new InstallationChange[]
+		{
+			new InstallationChange.Queued(uninstall), new InstallationChange.Queued(modpack),
+			new InstallationChange.Finished(uninstall), new InstallationChange.Finished(modpack),
+		}));
+		Assert.Multiple(() =>
+		{
+			Assert.That(snapshots.Take(2).Select(x => x.Queue), Is.All.EquivalentTo(new QueuedInstallation[] { uninstall, modpack }));
+			Assert.That(snapshots.Skip(2).Select(x => x.Queue), Is.All.Empty);
+			Assert.That(snapshots.Select(x => x.Refreshed), Is.EqualTo(new[] { false, false, true, true }));
+		});
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ModpackRemoval_QueuedThroughFailureUntilCompletedOrRemoved(bool isRemoved)
+	{
+		// Arrange
+		using var events = new Subject<AppTaskQueue.Event>();
+		var mocker = CreateMocker(events);
+		mocker.GetMock<IModpackVersionProvider>().Setup(x => x.RefreshInstalledModpackVersion());
+		using var sut = mocker.CreateInstance<InstallationService>();
+		var changes = new List<InstallationChange>();
+		using var subscription = sut.Changes.Subscribe(changes.Add);
+		var removal = Task(AppTaskProvider.UninstallModpackTaskId);
+
+		// Act
+		events.OnNext(new AppTaskQueue.Event.TaskQueued(removal));
+		events.OnNext(new AppTaskQueue.Event.TaskFailed(removal, new IOException("locked")));
+		var queuedWhileFailed = sut.QueuedInstallations;
+		events.OnNext(isRemoved ? new AppTaskQueue.Event.TaskRemoved(removal, 0) : new AppTaskQueue.Event.TaskCompleted(removal));
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(queuedWhileFailed, Is.EquivalentTo(new QueuedInstallation[]
+			{
+				QueuedInstallation.Modpack.Instance, QueuedInstallation.ModpackUninstall.Instance,
+			}));
+			Assert.That(sut.QueuedInstallations, Is.Empty);
+			Assert.That(changes.Where(x => x is InstallationChange.Queued { Installation: QueuedInstallation.ModpackUninstall } or
+				InstallationChange.Finished { Installation: QueuedInstallation.ModpackUninstall }).Select(x => x.GetType().Name),
+				Is.EqualTo(new[] { nameof(InstallationChange.Queued), nameof(InstallationChange.Finished) }));
+		});
+	}
+
+	[Test]
+	public void ModpackChain_InstallTasks_DoNotQueueModpackUninstall()
+	{
+		using var events = new Subject<AppTaskQueue.Event>();
+		var mocker = CreateMocker(events);
+		using var sut = mocker.CreateInstance<InstallationService>();
+
+		events.OnNext(new AppTaskQueue.Event.TaskQueued(Task(AppTaskProvider.InstallModpackTaskId)));
+
+		Assert.That(sut.QueuedInstallations, Is.EqualTo(new[] { QueuedInstallation.Modpack.Instance }));
+	}
+
+	[Test]
 	public void ModpackChain_OtherTasks_AreNotTracked()
 	{
 		using var events = new Subject<AppTaskQueue.Event>();

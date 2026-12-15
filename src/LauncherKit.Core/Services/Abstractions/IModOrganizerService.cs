@@ -66,6 +66,9 @@ public interface IModOrganizerService
 	/// Starts Mod Organizer elevated, running <paramref name="programPath"/> through it when it is not
 	/// <see langword="null"/>, and waits until Mod Organizer exits.
 	/// </summary>
+	/// <exception cref="Exceptions.ModOrganizerExecutableNotFoundException">
+	/// The Mod Organizer executable is missing; nothing is started.
+	/// </exception>
 	/// <param name="environment">
 	/// Variables Mod Organizer and the programs it starts get. An elevated process does not inherit the launcher's
 	/// environment, so they are set by an elevated hidden <c>cmd.exe</c> that runs Mod Organizer: names and values must

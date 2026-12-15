@@ -40,6 +40,7 @@
 	<data name="ExceptionDuplicatePlugin" xml:space="preserve"><value>Plugin {0} occurs more than once.</value></data>
 	<data name="ExceptionLocalSavesDisabled" xml:space="preserve"><value>Local saves are disabled for profile {0}.</value></data>
 	<data name="ExceptionModDependencyUnavailable" xml:space="preserve"><value>None of the mods required by {0} can be installed. {1}</value></data>
+	<data name="ExceptionModOrganizerExecutableNotFound" xml:space="preserve"><value>Mod Organizer executable {0} is not found. Reinstall the modpack.</value></data>
 	<data name="ExceptionModOrganizerRunning" xml:space="preserve"><value>Mod Organizer is already running. Close it and try again.</value></data>
 	<data name="ExceptionModpackNotInstalled" xml:space="preserve"><value>The modpack is not installed</value></data>
 	<data name="ExceptionNotEnoughSpace" xml:space="preserve"><value>There is not enough space on drive {0}. Required: {1}; available: {2}. Free space or change the launcher data directory in settings.</value></data>

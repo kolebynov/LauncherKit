@@ -6,6 +6,7 @@ using LauncherKit.Core.Exceptions;
 using LauncherKit.Core.Feed.Mods;
 using LauncherKit.Core.Models;
 using LauncherKit.Core.Services;
+using LauncherKit.Core.Services.Abstractions;
 using LauncherKit.Infrastructure;
 using LauncherKit.TestSupport;
 
@@ -52,6 +53,30 @@ public sealed class ModOrganizerServiceTests
 		// Assert
 		Assert.That(async () => await sut.InstallMod("Existing", "archive.7z", null, CancellationToken.None),
 			Throws.ArgumentException.With.Property("ParamName").EqualTo("modName"));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void StartModOrganizer_ExecutableMissing_ThrowsWithoutStartingProcess(bool withEnvironment)
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var skyrimDirectory = Path.Combine(Path.GetTempPath(), "Skyrim");
+		var expectedPath = Path.Combine(skyrimDirectory, "Example MO", "ModOrganizer.exe");
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = skyrimDirectory });
+		mocker.Use<Microsoft.Extensions.Logging.ILogger<ModOrganizerService>>(NullLogger<ModOrganizerService>.Instance);
+		mocker.Use(new FileIniDataParser());
+		mocker.GetMock<IFileSystemUtils>().Setup(x => x.FileExists(expectedPath)).Returns(false);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var environment = withEnvironment ? new Dictionary<string, string> { ["EXAMPLE"] = "1" } : null;
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.StartModOrganizer(new SkyrimRelativePath("skse64_loader.exe"), null, environment,
+				false, CancellationToken.None),
+			Throws.TypeOf<ModOrganizerExecutableNotFoundException>()
+				.With.Property(nameof(ModOrganizerExecutableNotFoundException.Path)).EqualTo(expectedPath));
+		mocker.GetMock<IProcessRunner>().VerifyNoOtherCalls();
 	}
 
 	[Test]

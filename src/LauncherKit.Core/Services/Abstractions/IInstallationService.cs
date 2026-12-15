@@ -54,9 +54,16 @@ public closed record QueuedInstallation
 {
 	/// <summary>
 	/// A task of the modpack installation chain (component choice, modpack, patches, components) or the modpack removal,
-	/// including the chain a game launch queues; it lasts until the chain's last task is no longer queued.
+	/// including the chain a game launch queues; it lasts until the chain's last task is no longer queued. A queued
+	/// removal is also reported as <see cref="ModpackUninstall"/>.
 	/// </summary>
 	public sealed record Modpack : QueuedInstallation;
+
+	/// <summary>
+	/// The modpack removal, also tracked as <see cref="Modpack"/>; it lasts until no removal task is queued. Its changes
+	/// are raised before the <see cref="Modpack"/> changes caused by the same task.
+	/// </summary>
+	public sealed record ModpackUninstall : QueuedInstallation;
 
 	public sealed record ModInstall(ModFeedData Mod) : QueuedInstallation;
 

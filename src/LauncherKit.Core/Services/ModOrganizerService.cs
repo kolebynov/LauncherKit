@@ -378,9 +378,16 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 		await File.WriteAllTextAsync(metaIniPath, metaIniData.ToString(), cancellationToken);
 	}
 
+	private void EnsureExecutableExists()
+	{
+		if (!_fileSystemUtils.FileExists(_moExePath))
+			throw new ModOrganizerExecutableNotFoundException(_moExePath);
+	}
+
 	public Task StartModOrganizer(SkyrimRelativePath? programPath, string? programArguments,
 		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken)
 	{
+		EnsureExecutableExists();
 		var absoluteProgramPath = programPath?.ToAbsolute(_skyrimDirectory);
 		return StartModOrganizerInternal(absoluteProgramPath, programArguments, environment, assertSuccess, cancellationToken);
 	}
