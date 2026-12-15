@@ -28,6 +28,7 @@ public partial class HomeViewModel : BaseActivatableViewModel, IDisposable
 	private readonly IUpdateProvider _updateProvider;
 	private readonly IUiDispatcher _dispatcher;
 	private readonly IDisposable _appTaskQueueSubscription;
+	private readonly IDisposable _installationsSubscription;
 	private readonly Subject<DeletedSavesInfo> _oldSavesDeleted = new();
 
 	[ObservableProperty]
@@ -49,6 +50,12 @@ public partial class HomeViewModel : BaseActivatableViewModel, IDisposable
 	public partial LauncherFeedItem? LauncherChangelogToShow { get; private set; }
 	[ObservableProperty]
 	public partial AppTaskViewModel? AppTaskViewModel { get; private set; }
+	/// <summary>
+	/// Whether a modpack removal is queued (waiting, running, or failed until resumed or cancelled); launching the game
+	/// or its tools is pointless meanwhile.
+	/// </summary>
+	[ObservableProperty]
+	public partial bool IsModpackRemovalQueued { get; private set; }
 
 	public Observable<DeletedSavesInfo> OldSavesDeleted => _oldSavesDeleted;
 	public ModCategoriesViewModel ModCategoriesViewModel { get; }
@@ -98,6 +105,12 @@ public partial class HomeViewModel : BaseActivatableViewModel, IDisposable
 			AppTaskViewModel = null;
 		}
 
+		_installationsSubscription = installations.Changes.ObserveOnUi(dispatcher).Subscribe(_ => RefreshModpackRemovalQueued());
+		RefreshModpackRemovalQueued();
+
+		void RefreshModpackRemovalQueued() =>
+			IsModpackRemovalQueued = installations.QueuedInstallations.Any(x => x is QueuedInstallation.ModpackUninstall);
+
 		this.WhenActivated(async (d, ct) =>
 		{
 			modpackVersionProvider.ObservePropertyChanged(x => x.InstalledModpackVersion)
@@ -127,6 +140,7 @@ public partial class HomeViewModel : BaseActivatableViewModel, IDisposable
 		if (!disposing)
 			return;
 		_appTaskQueueSubscription.Dispose();
+		_installationsSubscription.Dispose();
 		_oldSavesDeleted.Dispose();
 	}
 

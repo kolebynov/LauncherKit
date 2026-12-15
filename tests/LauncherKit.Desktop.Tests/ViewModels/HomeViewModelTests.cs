@@ -202,6 +202,88 @@ public sealed class HomeViewModelTests
 		return sut.ModpackPatchRequiresNewGame;
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void IsModpackRemovalQueued_WhileRemovalQueued_ClearedWhenFinishedOrCancelled(bool isCancelled)
+	{
+		// Arrange
+		using var events = new Subject<AppTaskQueue.Event>();
+		using var beta = new Subject<Unit>();
+		var mocker = CreateMocker(events, beta);
+		mocker.GetMock<IModpackVersionProvider>().Setup(x => x.RefreshInstalledModpackVersion());
+		var install = new AppTask(AppTaskProvider.InstallModpackTaskId, new AppTaskDescription.Custom("Install"), _ => [], [], null);
+		var removal = new AppTask(AppTaskProvider.UninstallModpackTaskId, AppTaskDescription.UninstallModpack.Instance, _ => [], [], null);
+		using var sut = mocker.CreateInstance<HomeViewModel>();
+
+		// Act
+		events.OnNext(new AppTaskQueue.Event.TaskQueued(install));
+		var queuedInstall = sut.IsModpackRemovalQueued;
+		events.OnNext(new AppTaskQueue.Event.TaskCompleted(install));
+		events.OnNext(new AppTaskQueue.Event.TaskQueued(removal));
+		var queuedRemoval = sut.IsModpackRemovalQueued;
+		events.OnNext(isCancelled ? new AppTaskQueue.Event.TaskRemoved(removal, 0) : new AppTaskQueue.Event.TaskCompleted(removal));
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(queuedInstall, Is.False);
+			Assert.That(queuedRemoval, Is.True);
+			Assert.That(sut.IsModpackRemovalQueued, Is.False);
+		});
+	}
+
+	[Test]
+	public void IsModpackRemovalQueued_CreatedWhileRemovalQueued_IsTrue()
+	{
+		using var events = new Subject<AppTaskQueue.Event>();
+		using var beta = new Subject<Unit>();
+		var mocker = CreateMocker(events, beta);
+		events.OnNext(new AppTaskQueue.Event.TaskQueued(
+			new AppTask(AppTaskProvider.UninstallModpackTaskId, AppTaskDescription.UninstallModpack.Instance, _ => [], [], null)));
+
+		using var sut = mocker.CreateInstance<HomeViewModel>();
+
+		Assert.That(sut.IsModpackRemovalQueued, Is.True);
+	}
+
+	[Test]
+	public void IsModpackRemovalQueued_RemovalQueuedDuringInitialSnapshot_UpdatesOnUiThread()
+	{
+		// Arrange
+		using var events = new Subject<AppTaskQueue.Event>();
+		using var beta = new Subject<Unit>();
+		using var changes = new Subject<InstallationChange>();
+		var dispatcher = new QueuedUiDispatcher();
+		var mocker = CreateMocker(events, beta, dispatcher);
+		var installations = mocker.GetMock<IInstallationService>();
+		installations.SetupGet(x => x.Changes).Returns(changes);
+		IReadOnlyList<QueuedInstallation> queue = [];
+		installations.SetupGet(x => x.QueuedInstallations).Returns(() =>
+		{
+			var snapshot = queue;
+			if (snapshot.Count == 0)
+			{
+				// The queue changes after the initial snapshot is taken but before Home receives it.
+				var removal = QueuedInstallation.ModpackUninstall.Instance;
+				queue = [removal, QueuedInstallation.Modpack.Instance];
+				changes.OnNext(new InstallationChange.Queued(removal));
+			}
+			return snapshot;
+		});
+
+		// Act
+		using var sut = mocker.CreateInstance<HomeViewModel>();
+		var beforeDispatch = sut.IsModpackRemovalQueued;
+		dispatcher.Drain();
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(beforeDispatch, Is.False);
+			Assert.That(sut.IsModpackRemovalQueued, Is.True);
+		});
+	}
+
 	private static AvailableModpackVersion Available(string version, bool isInstalled)
 	{
 		var parsed = NuGetVersion.Parse(version);
@@ -212,8 +294,15 @@ public sealed class HomeViewModelTests
 
 	private static AutoMocker CreateMocker(Subject<AppTaskQueue.Event> events, Subject<Unit> beta)
 	{
+		var mocker = CreateMocker(events, beta, ImmediateUiDispatcher.Instance);
+		mocker.Use<IInstallationService>(mocker.CreateInstance<InstallationService>());
+		return mocker;
+	}
+
+	private static AutoMocker CreateMocker(Subject<AppTaskQueue.Event> events, Subject<Unit> beta, IUiDispatcher dispatcher)
+	{
 		var mocker = new AutoMocker(MockBehavior.Strict);
-		mocker.Use<IUiDispatcher>(ImmediateUiDispatcher.Instance);
+		mocker.Use(dispatcher);
 		mocker.GetMock<IAppTaskQueue>().SetupGet(x => x.Events).Returns(events);
 		var provider = mocker.GetMock<IModpackVersionProvider>();
 		provider.SetupGet(x => x.InstalledModpackVersion).Returns(NuGetVersion.Parse("3.2.0"));
@@ -230,7 +319,6 @@ public sealed class HomeViewModelTests
 			Launcher("1.3.0", "new.md"), Launcher("1.2.1", null), Launcher("1.2.0", "current.md"),
 		]);
 		mocker.GetMock<IAppVersionProvider>().SetupGet(x => x.Version).Returns(NuGetVersion.Parse("1.2.1"));
-		mocker.Use<IInstallationService>(mocker.CreateInstance<InstallationService>());
 		mocker.Use(mocker.CreateInstance<ModCategoriesViewModel>());
 		return mocker;
 	}

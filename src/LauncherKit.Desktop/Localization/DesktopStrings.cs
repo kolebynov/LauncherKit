@@ -39,6 +39,7 @@ public sealed class DesktopStrings
 	public const string ExceptionDuplicatePlugin = nameof(ExceptionDuplicatePlugin);
 	public const string ExceptionLocalSavesDisabled = nameof(ExceptionLocalSavesDisabled);
 	public const string ExceptionModDependencyUnavailable = nameof(ExceptionModDependencyUnavailable);
+	public const string ExceptionModOrganizerExecutableNotFound = nameof(ExceptionModOrganizerExecutableNotFound);
 	public const string ExceptionModOrganizerRunning = nameof(ExceptionModOrganizerRunning);
 	public const string ExceptionModpackNotInstalled = nameof(ExceptionModpackNotInstalled);
 	public const string ExceptionNotEnoughSpace = nameof(ExceptionNotEnoughSpace);

@@ -36,6 +36,9 @@ public sealed class InstallationService : IInstallationService, IDisposable
 	/// </summary>
 	private readonly HashSet<AppTask> _modpackTasks = [];
 
+	/// <summary>Queued modpack removal tasks; a set for the same reason as <see cref="_modpackTasks"/>.</summary>
+	private readonly HashSet<AppTask> _modpackRemovalTasks = [];
+
 	public InstallationService(IAppTaskQueue appTaskQueue, IAppTaskProvider appTaskProvider,
 		IInstallAppTaskProvider installAppTaskProvider, IModpackVersionProvider modpackVersionProvider)
 	{
@@ -269,27 +272,34 @@ public sealed class InstallationService : IInstallationService, IDisposable
 		lock (_refreshLock)
 		lock (_lock)
 		{
-			var wasQueued = _modpackTasks.Count > 0;
-			if (isQueued)
-				_modpackTasks.Add(task);
-			else
-				_modpackTasks.Remove(task);
-			var isModpackQueued = _modpackTasks.Count > 0;
-			if (isModpackQueued == wasQueued)
-				return;
-
-			if (isModpackQueued)
-			{
-				_queuedInstallations.Add(QueuedInstallation.Modpack.Instance);
-				_changes.OnNext(new InstallationChange.Queued(QueuedInstallation.Modpack.Instance));
-			}
-			else
-			{
-				// The chain may have changed mods without changing the modpack version, so this is raised regardless.
+			// Synchronous subscribers must see the complete transition even on the first notification.
+			var removalChange = task.Id == AppTaskProvider.UninstallModpackTaskId
+				? Track(_modpackRemovalTasks, QueuedInstallation.ModpackUninstall.Instance)
+				: null;
+			var modpackChange = Track(_modpackTasks, QueuedInstallation.Modpack.Instance);
+			if (modpackChange is InstallationChange.Finished)
 				_modpackVersionProvider.RefreshInstalledModpackVersion();
-				_queuedInstallations.Remove(QueuedInstallation.Modpack.Instance);
-				_changes.OnNext(new InstallationChange.Finished(QueuedInstallation.Modpack.Instance));
+
+			if (removalChange != null)
+				_changes.OnNext(removalChange);
+			if (modpackChange != null)
+				_changes.OnNext(modpackChange);
+		}
+
+		InstallationChange? Track(HashSet<AppTask> tasks, QueuedInstallation installation)
+		{
+			if (isQueued)
+			{
+				if (!tasks.Add(task) || tasks.Count != 1)
+					return null;
+				_queuedInstallations.Add(installation);
+				return new InstallationChange.Queued(installation);
 			}
+
+			if (!tasks.Remove(task) || tasks.Count != 0)
+				return null;
+			_queuedInstallations.Remove(installation);
+			return new InstallationChange.Finished(installation);
 		}
 	}
 

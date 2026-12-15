@@ -29,6 +29,7 @@ public sealed class ExceptionTexts(IStringLocalizer<DesktopStrings> strings)
 			e.Mod.ResolveDisplayName(),
 			string.Join("; ", e.Alternatives.Select(x =>
 				$"{x.Mod.ResolveDisplayName()}: {(x.UnavailableReason is { } reason ? ModDependencyTexts.Get(strings, reason).Value : string.Empty)}"))],
+		ModOrganizerExecutableNotFoundException e => strings[DesktopStrings.ExceptionModOrganizerExecutableNotFound, e.Path],
 		ModOrganizerAlreadyRunningException => strings[DesktopStrings.ExceptionModOrganizerRunning],
 		DownloadServersUnavailableException => strings[DesktopStrings.ExceptionDownloadServers],
 		DownloadStalledException e => strings[DesktopStrings.ExceptionDownloadStalled, e.Timeout],

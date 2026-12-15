@@ -40,6 +40,7 @@
 	<data name="ExceptionDuplicatePlugin" xml:space="preserve"><value>Плагин {0} встречается несколько раз.</value></data>
 	<data name="ExceptionLocalSavesDisabled" xml:space="preserve"><value>Локальные сохранения отключены для профиля {0}.</value></data>
 	<data name="ExceptionModDependencyUnavailable" xml:space="preserve"><value>Не удалось установить ни один из модов, необходимых для {0}. {1}</value></data>
+	<data name="ExceptionModOrganizerExecutableNotFound" xml:space="preserve"><value>Не найден исполняемый файл Mod Organizer {0}. Переустановите сборку.</value></data>
 	<data name="ExceptionModOrganizerRunning" xml:space="preserve"><value>Обнаружен запущенный экземпляр Mod Organizer. Закройте его и повторите операцию.</value></data>
 	<data name="ExceptionModpackNotInstalled" xml:space="preserve"><value>Сборка не установлена</value></data>
 	<data name="ExceptionProfileNotFound" xml:space="preserve"><value>Профиль Mod Organizer {0} не найден. Выберите существующий профиль в Mod Organizer.</value></data>

@@ -92,6 +92,21 @@ public sealed class ExceptionDisplayConverterTests
 	}
 
 	[Test]
+	[SetUICulture("en-US")]
+	public void Convert_ModOrganizerExecutableNotFoundException_ReturnsLocalizedTextWithPath()
+	{
+		// Arrange
+		var sut = new ExceptionDisplayConverter();
+		var exception = new ModOrganizerExecutableNotFoundException(@"C:\Skyrim\MO\ModOrganizer.exe");
+
+		// Act
+		var result = sut.Convert(exception, typeof(string), null, CultureInfo.InvariantCulture);
+
+		// Assert
+		Assert.That(result, Is.EqualTo(@"Mod Organizer executable C:\Skyrim\MO\ModOrganizer.exe is not found. Reinstall the modpack."));
+	}
+
+	[Test]
 	public void Convert_MappedExceptions_ProduceDistinctTexts()
 	{
 		// Arrange
@@ -105,6 +120,7 @@ public sealed class ExceptionDisplayConverterTests
 			sut.Convert(new ModpackNotInstalledException(), typeof(string), null, culture),
 			sut.Convert(new ModNotSupportedModpackVersionException("Mod", new NuGetVersion("1.0.0")), typeof(string), null, culture),
 			sut.Convert(new ModOrganizerAlreadyRunningException(), typeof(string), null, culture),
+			sut.Convert(new ModOrganizerExecutableNotFoundException(@"C:\Skyrim\MO\ModOrganizer.exe"), typeof(string), null, culture),
 		};
 
 		// Assert
