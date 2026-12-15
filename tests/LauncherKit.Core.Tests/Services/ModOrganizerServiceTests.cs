@@ -1,4 +1,4 @@
-using IniParser;
+﻿using IniParser;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuGet.Versioning;
 using LauncherKit.Core.Backups;
@@ -50,7 +50,7 @@ public sealed class ModOrganizerServiceTests
 
 		// Act
 		// Assert
-		Assert.That(async () => await sut.InstallMod("Existing", "archive.7z", null, CancellationToken.None),
+		Assert.That(async () => await sut.InstallMod("Existing", "archive.7z", null, null, CancellationToken.None),
 			Throws.ArgumentException.With.Property("ParamName").EqualTo("modName"));
 	}
 

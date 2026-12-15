@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using LauncherKit.Core.Db;
@@ -154,22 +155,26 @@ public sealed class FileStorageServiceTests
 	}
 
 	[Test]
-	public async Task Complete_FullyDownloadedFile_PublishesFileUnderFinalName()
+	public async Task Complete_FullyDownloadedFileWithMatchingHash_PublishesFileUnderFinalName()
 	{
 		// Arrange
 		using var database = new SqliteDatabase();
 		using var context = database.CreateMigratedGlobalContext();
 		using var temp = new TempDirectory();
-		using var sut = CreateSut(context, temp.Path, out _);
+		using var sut = CreateSut(context, temp.Path, out var mocker);
 		var payload = new byte[] { 1, 2, 3, 4 };
-		sut.GetOrCreate("payload.bin", payload.Length, SomeHash);
+		var payloadHash = new Sha256Hash(SHA256.HashData(payload));
+		sut.GetOrCreate("payload.bin", payload.Length, payloadHash);
 		var opened = sut.Allocate("payload.bin", 2);
 		await opened.WriteAsync(0, payload.AsMemory(0, 2), CancellationToken.None);
 		await opened.WriteAsync(1, payload.AsMemory(2, 2), CancellationToken.None);
 		await opened.DisposeAsync();
+		mocker.GetMock<IHashCalculator>()
+			.Setup(x => x.HashFile(Path.Combine(temp.Path, "Downloads", "payload.bin.part"), null, CancellationToken.None))
+			.ReturnsAsync(payloadHash);
 
 		// Act
-		sut.Complete("payload.bin");
+		await sut.Complete("payload.bin", null, CancellationToken.None);
 
 		// Assert
 		Assert.Multiple(() =>
@@ -179,6 +184,107 @@ public sealed class FileStorageServiceTests
 			Assert.That(sut.IsFileFinished("payload.bin"), Is.True);
 			Assert.That(context.Count("FileParts"), Is.Zero);
 		});
+	}
+
+	[Test]
+	public async Task Complete_DownloadedBytesWithOtherHash_DiscardsDownloadSoItRestartsFromZero()
+	{
+		// Arrange
+		using var database = new SqliteDatabase();
+		using var context = database.CreateMigratedGlobalContext();
+		using var temp = new TempDirectory();
+		using var sut = CreateSut(context, temp.Path, out var mocker);
+		var expectedHash = new Sha256Hash(SHA256.HashData(new byte[] { 1, 2, 3, 4 }));
+		sut.GetOrCreate("payload.bin", 4, expectedHash);
+		var opened = sut.Allocate("payload.bin", 2);
+		await opened.WriteAsync(0, new byte[] { 9, 9 }, CancellationToken.None);
+		await opened.WriteAsync(1, new byte[] { 9, 9 }, CancellationToken.None);
+		await opened.DisposeAsync();
+		var inProgressPath = Path.Combine(temp.Path, "Downloads", "payload.bin.part");
+		mocker.GetMock<IHashCalculator>()
+			.Setup(x => x.HashFile(inProgressPath, null, CancellationToken.None))
+			.ReturnsAsync(SomeHash);
+
+		// Act
+		var exception = await Assert.ThrowsAsync<DownloadedFileHashMismatchException>(
+			async () => await sut.Complete("payload.bin", null, CancellationToken.None));
+		var retry = sut.GetOrCreate("payload.bin", 4, expectedHash);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(exception.FileName, Is.EqualTo("payload.bin"));
+			Assert.That(exception.ExpectedHash, Is.EqualTo(expectedHash));
+			Assert.That(exception.ActualHash, Is.EqualTo(SomeHash));
+			Assert.That(File.Exists(inProgressPath), Is.False);
+			Assert.That(File.Exists(Path.Combine(temp.Path, "Downloads", "payload.bin")), Is.False);
+			Assert.That(sut.IsFileFinished("payload.bin"), Is.False);
+			Assert.That(context.Count("FileParts"), Is.Zero);
+			Assert.That(retry is IFileStorageService.GetOrCreateResult.NeedAllocate, Is.True);
+		});
+	}
+
+	[Test]
+	public async Task Complete_CancelledDuringFinalHashProgress_KeepsStagedFileAndResumeState()
+	{
+		// Arrange
+		using var database = new SqliteDatabase();
+		using var context = database.CreateMigratedGlobalContext();
+		using var temp = new TempDirectory();
+		using var sut = CreateSut(context, temp.Path, out var mocker);
+		var payload = new byte[] { 1, 2 };
+		var payloadHash = new Sha256Hash(SHA256.HashData(payload));
+		sut.GetOrCreate("payload.bin", payload.Length, payloadHash);
+		var opened = sut.Allocate("payload.bin", 1);
+		await opened.WriteAsync(0, payload, CancellationToken.None);
+		await opened.DisposeAsync();
+		var inProgressPath = Path.Combine(temp.Path, "Downloads", "payload.bin.part");
+		using var cts = new CancellationTokenSource();
+		mocker.GetMock<IHashCalculator>()
+			.Setup(x => x.HashFile(inProgressPath, It.IsAny<Func<double, ValueTask>?>(), cts.Token))
+			.Returns(async (string _, Func<double, ValueTask>? progress, CancellationToken _) =>
+			{
+				await progress!(1.0);
+				return payloadHash;
+			});
+
+		// Act
+		// Assert
+		Assert.That(
+			async () => await sut.Complete("payload.bin", _ =>
+			{
+				cts.Cancel();
+				return ValueTask.CompletedTask;
+			}, cts.Token),
+			Throws.InstanceOf<OperationCanceledException>());
+		Assert.Multiple(() =>
+		{
+			Assert.That(File.Exists(inProgressPath), Is.True);
+			Assert.That(File.Exists(Path.Combine(temp.Path, "Downloads", "payload.bin")), Is.False);
+			Assert.That(sut.IsFileFinished("payload.bin"), Is.False);
+			Assert.That(context.Count("FileParts"), Is.EqualTo(1));
+		});
+	}
+
+	[Test]
+	public async Task Complete_FileWithoutExpectedHash_PublishesWithoutHashing()
+	{
+		// Arrange
+		using var database = new SqliteDatabase();
+		using var context = database.CreateMigratedGlobalContext();
+		using var temp = new TempDirectory();
+		using var sut = CreateSut(context, temp.Path, out var mocker);
+		sut.GetOrCreate("payload.bin", 2, null);
+		var opened = sut.Allocate("payload.bin", 1);
+		await opened.WriteAsync(0, new byte[] { 1, 2 }, CancellationToken.None);
+		await opened.DisposeAsync();
+
+		// Act
+		await sut.Complete("payload.bin", null, CancellationToken.None);
+
+		// Assert
+		Assert.That(sut.IsFileFinished("payload.bin"), Is.True);
+		mocker.GetMock<IHashCalculator>().VerifyNoOtherCalls();
 	}
 
 	[Test]
@@ -196,7 +302,7 @@ public sealed class FileStorageServiceTests
 
 		// Act
 		// Assert
-		Assert.That(() => sut.Complete("payload.bin"),
+		Assert.That(async () => await sut.Complete("payload.bin", null, CancellationToken.None),
 			Throws.InvalidOperationException.With.Message.Contains("not finished"));
 		Assert.Multiple(() =>
 		{
@@ -276,7 +382,7 @@ public sealed class FileStorageServiceTests
 		var opened = sut.Allocate("payload.bin", 1);
 		await opened.WriteAsync(0, payload, CancellationToken.None);
 		await opened.DisposeAsync();
-		sut.Complete("payload.bin");
+		await sut.Complete("payload.bin", null, CancellationToken.None);
 
 		// Act
 		await using var finished = GetFinished(sut.GetOrCreate("payload.bin", payload.Length, null));
@@ -385,7 +491,7 @@ public sealed class FileStorageServiceTests
 		await opened.WriteAsync(0, new byte[] { 1, 2 }, CancellationToken.None);
 		await opened.DisposeAsync();
 		timeProvider.Advance(TimeSpan.FromHours(1));
-		sut.Complete("payload.bin");
+		await sut.Complete("payload.bin", null, CancellationToken.None);
 		var finishedAt = timeProvider.GetUtcNow();
 		timeProvider.Advance(TimeSpan.FromHours(1));
 

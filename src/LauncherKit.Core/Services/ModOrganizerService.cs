@@ -86,7 +86,7 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 	}
 
 	public async Task InstallMod(string modName, string archivePath, ModPlacement? placement,
-		CancellationToken cancellationToken)
+		Action<double>? extractionProgress, CancellationToken cancellationToken)
 	{
 		if (IsModInstalled(modName))
 		{
@@ -94,7 +94,8 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 		}
 
 		_logger.LogInformation("Installing mod {ModName} from {ArchivePath}", modName, archivePath);
-		await _sevenZipService.ExtractArchive(archivePath, Path.Combine(ModsDirectory, modName), cancellationToken);
+		await _sevenZipService.ExtractArchive(archivePath, Path.Combine(ModsDirectory, modName), extractionProgress,
+			cancellationToken);
 		if (placement != null)
 		{
 			await PlaceMod(modName, placement, cancellationToken);

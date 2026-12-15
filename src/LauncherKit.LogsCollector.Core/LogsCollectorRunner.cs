@@ -16,10 +16,11 @@ public static class LogsCollectorRunner
 
 		using var loggerFactory = new SimpleConsoleLoggerFactory(TimeProvider.System);
 		var fileSystemUtils = new FileSystemUtils(loggerFactory.CreateLogger<FileSystemUtils>());
-		var rootDirectoryManager = createRootDirectoryManager(fileSystemUtils, new RegistryManager());
+		var registryManager = new RegistryManager();
+		var rootDirectoryManager = createRootDirectoryManager(fileSystemUtils, registryManager);
 		var collector = new LogsCollector(fileSystemUtils,
 			[new LauncherLogsSource(rootDirectoryManager), new SkseLogsSource(fileSystemUtils), ModOrganizerLogsSource.Instance],
-			loggerFactory.CreateLogger<LogsCollector>(), TimeProvider.System);
+			loggerFactory.CreateLogger<LogsCollector>(), TimeProvider.System, new WindowsSystemInfoProbe(registryManager));
 		var error = await collector.CollectLogs(Directory.GetCurrentDirectory(), null, cancellationToken);
 
 		Console.WriteLine();

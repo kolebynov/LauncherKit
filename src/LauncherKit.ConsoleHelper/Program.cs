@@ -83,6 +83,7 @@ static async Task HandleTestDownload(CancellationToken cancellationToken)
 		UserModsSeparator = "USER MODS",
 		RequiredSkyrimVersion = "1.5.97.0",
 		RegistryKey = @"HKEY_CURRENT_USER\Software\LauncherKit\DownloadHelper",
+		Version = "1.0.0",
 	});
 	// The feed to download from comes from the environment, e.g. LAUNCHER_DOWNLOAD_HELPER_Feed__FeedPath=feedV12.json,
 	// LAUNCHER_DOWNLOAD_HELPER_Urls__Feed__MainUrl and the optional LAUNCHER_DOWNLOAD_HELPER_Urls__Feed__ProxyUrl.
@@ -136,7 +137,7 @@ static async Task HandleTestDownload(CancellationToken cancellationToken)
 		}, cancellationToken);
 	}
 
-	fileStorage.Complete("Skyrim.7z");
+	await fileStorage.Complete("Skyrim.7z", null, cancellationToken);
 	Console.WriteLine("Download finished");
 }
 

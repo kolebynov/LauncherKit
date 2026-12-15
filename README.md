@@ -161,7 +161,7 @@ One props file defines the product's whole identity. The launcher, the logs coll
 
 Every value except `VersionPrefix` is persisted identity. Changing one strands existing installations, databases, linked accounts or upgrades, so a change needs a migration.
 
-Each C# project that imports the product props gets a generated `{LauncherProductNamespace}.ProductIdentity` class: a constant per value and `CreateOptions()`, which returns the `LauncherProductOptions` the kit requires.
+Each C# project that imports the product props gets a generated `{LauncherProductNamespace}.ProductIdentity` class: a constant per value and `CreateOptions()`, which returns the `LauncherProductOptions` the kit requires. Besides the `Launcher*` values it carries `Version`, the SDK's effective build version (`VersionPrefix[-VersionSuffix]`, e.g. `1.25.0-beta.42`), which the desktop host logs at startup with the display name; code building `LauncherProductOptions` by hand must supply `Version` too.
 
 ### 3. Launcher executable
 
@@ -410,7 +410,7 @@ await LogsCollectorRunner.Run(
 	"Done, press any key...");
 ```
 
-It writes the launcher, Mod Organizer and SKSE logs into `collected_logs.zip` in the current directory.
+It writes the launcher and SKSE logs into `collected_logs.zip` in the current directory (Mod Organizer logs need a Mod Organizer directory, which the console runner does not have; the launcher's in-app collection passes the configured one). Both add `system-info.txt`: OS version and architecture, CPU model and active logical processors, DXGI graphics adapters, physical memory, commit (virtual memory), page files (volume and sizes only, never their paths) and the size and free space available to the current user of local fixed and removable drives. A section that cannot be read shows `Unavailable` without affecting the rest of the archive. Custom hosts using `LogsCollector` directly get the report only when they pass an `ISystemInfoProbe` (the kit's `WindowsSystemInfoProbe`).
 
 ### 8. Build
 

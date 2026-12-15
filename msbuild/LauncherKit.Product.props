@@ -4,7 +4,8 @@
 	importing those props (the launcher and the log collector), LauncherKit.ProductIdentity.Generator emits
 	$(LauncherProductNamespace).ProductIdentity with a constant per value and CreateOptions(); a missing or blank value
 	fails the build (LKPI001). The installer projects read the same properties (kit/installer).
-	Keep the list in sync with ProductIdentityGenerator.OptionNames.
+	Keep the list in sync with ProductIdentityGenerator.OptionNames. Version is the SDK's effective build version
+	(VersionPrefix[-VersionSuffix]), read when the compiler runs.
 	-->
 	<ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
 		<CompilerVisibleProperty Include="LauncherProductNamespace"/>
@@ -21,6 +22,7 @@
 		<CompilerVisibleProperty Include="LauncherUserModsSeparator"/>
 		<CompilerVisibleProperty Include="LauncherRequiredSkyrimVersion"/>
 		<CompilerVisibleProperty Include="LauncherRegistryKey"/>
+		<CompilerVisibleProperty Include="Version"/>
 		<ProjectReference Include="$(MSBuildThisFileDirectory)..\src\LauncherKit.ProductIdentity.Generator\LauncherKit.ProductIdentity.Generator.csproj"
 		                  OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
 	</ItemGroup>

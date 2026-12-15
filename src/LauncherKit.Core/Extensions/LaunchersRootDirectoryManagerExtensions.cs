@@ -12,6 +12,7 @@ public static class LaunchersRootDirectoryManagerExtensions
 
 		public string SevenZipExePath => Path.Combine(launchersRootDirectoryManager.SevenZipDirectory, "7z.exe");
 
-		public string SevenZipGExePath => Path.Combine(launchersRootDirectoryManager.SevenZipDirectory, "7zG.exe");
+		/// <summary>The library with the archive formats <see cref="SevenZipExePath"/> loads from its directory.</summary>
+		public string SevenZipDllPath => Path.Combine(launchersRootDirectoryManager.SevenZipDirectory, "7z.dll");
 	}
 }

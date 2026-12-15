@@ -1,19 +1,15 @@
 ﻿﻿namespace LauncherKit.Core.AppTasks.CompleteVerifiers;
 
+/// <summary>A task is complete when all of its files exist.</summary>
 internal sealed class FileExistsVerifier : IAppTaskCompleteVerifier
 {
-	private readonly string _path;
-	private readonly bool _invert;
+	private readonly IReadOnlyList<string> _paths;
 
-	public FileExistsVerifier(string path, bool invert = false)
+	public FileExistsVerifier(IReadOnlyList<string> paths)
 	{
-		_path = path;
-		_invert = invert;
+		_paths = paths;
 	}
 
-	public ValueTask<bool> IsTaskComplete(CancellationToken cancellationToken)
-	{
-		var exists = File.Exists(_path);
-		return ValueTask.FromResult(_invert ? !exists : exists);
-	}
+	public ValueTask<bool> IsTaskComplete(CancellationToken cancellationToken) =>
+		ValueTask.FromResult(_paths.All(File.Exists));
 }

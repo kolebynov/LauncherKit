@@ -35,6 +35,7 @@ public sealed class ProductIdentityGeneratorTests
 			Assert.That(options.UserModsSeparator, Is.EqualTo("ВАШИ МОДЫ"));
 			Assert.That(options.ModpackVersionFile, Is.EqualTo(Path.Combine("[EX] Mod Organizer", "mods", "version.txt")));
 			Assert.That(options.RegistryKey, Is.EqualTo(@"HKEY_CURRENT_USER\Software\Example\Launcher"));
+			Assert.That(options.Version, Is.EqualTo("1.25.0-beta.42"));
 			Assert.DoesNotThrow(options.Validate);
 		});
 	}
@@ -42,6 +43,7 @@ public sealed class ProductIdentityGeneratorTests
 	[TestCase("LauncherProductNamespace")]
 	[TestCase("LauncherRegistryKey")]
 	[TestCase("LauncherOAuthTokenEntropy")]
+	[TestCase("Version")]
 	public void Generate_MissingOrBlankProperty_ReportsErrorWithoutSource(string property)
 	{
 		foreach (var value in new string?[] { null, "", " \t" })
@@ -70,6 +72,7 @@ public sealed class ProductIdentityGeneratorTests
 		var properties = ProductIdentityGenerator.OptionNames.ToDictionary(name => "Launcher" + name, name => (string?)$"{name}-value");
 		properties["LauncherProductNamespace"] = "Example.Product";
 		properties["LauncherRegistryKey"] = @"HKEY_CURRENT_USER\Software\Example\Launcher";
+		properties["Version"] = "1.25.0-beta.42";
 		return properties;
 	}
 

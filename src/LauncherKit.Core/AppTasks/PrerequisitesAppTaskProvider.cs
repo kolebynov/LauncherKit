@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using LauncherKit.Core.AppTasks.CompleteVerifiers;
 using LauncherKit.Core.AppTasks.MicroTasks;
 using LauncherKit.Core.Extensions;
@@ -37,6 +37,9 @@ public sealed class PrerequisitesAppTaskProvider : IPrerequisitesAppTaskProvider
 	public async ValueTask<AppTask> CreateInstallSevenZipTask(CancellationToken cancellationToken)
 	{
 		var sevenZipDownloadInfo = await _feedProvider.GetSevenZipDownloadInfo(cancellationToken);
+		// The console 7z.exe needs 7z.dll next to it; a root with only one of them gets the pair from the feed ZIP again.
+		var verifier = new FileExistsVerifier(
+			[_launchersRootDirectoryManager.SevenZipExePath, _launchersRootDirectoryManager.SevenZipDllPath]);
 		return new AppTask(
 			"InstallSevenZip", AppTaskDescription.InstallSevenZip.Instance,
 			context =>
@@ -44,8 +47,18 @@ public sealed class PrerequisitesAppTaskProvider : IPrerequisitesAppTaskProvider
 				context.MicroTasksFactory.CreateDownloadFileMicroTask(sevenZipDownloadInfo),
 				context.MicroTasksFactory.CreateExtractZipMicroTask(sevenZipDownloadInfo.FileName, _launchersRootDirectoryManager.SevenZipDirectory,
 					MicroTaskDescription.InstallSevenZip.Instance),
+				context.MicroTasksFactory.CreateDelegateMicroTask(
+					async (_, token) =>
+					{
+						if (!await verifier.IsTaskComplete(token))
+						{
+							throw new InvalidOperationException(
+								$"7-Zip archive {sevenZipDownloadInfo.FileName} does not contain 7z.exe and 7z.dll");
+						}
+					},
+					MicroTaskDescription.InstallSevenZip.Instance),
 			],
-			[], new FileExistsVerifier(_launchersRootDirectoryManager.SevenZipExePath));
+			[], verifier);
 	}
 
 	private AppTask CreateInstallVcRedistTask(InstallDetector.VcRedistSupportedArchitecture architecture)

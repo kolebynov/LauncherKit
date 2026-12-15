@@ -168,6 +168,12 @@ public abstract class LauncherKitApp : Application
 	{
 		var services = appBuilder.Services;
 		ConfigureLogging(services);
+		// The designer builds the services too but is not a launcher start.
+		if (!Design.IsDesignMode)
+		{
+			Log.Information("Starting {DisplayName} {Version}", appBuilder.Product.DisplayName, appBuilder.Product.Version);
+		}
+
 		BeforeConfiguration(appBuilder.Product);
 
 		appBuilder.Configuration.AddInMemoryCollection(GetInMemoryConfiguration());

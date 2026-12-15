@@ -81,7 +81,7 @@ internal sealed class DownloadFileMicroTask : IAppMicroTask
 			switch (result)
 			{
 				case DownloadResult.Downloaded:
-					_fileStorageService.Complete(_targetFileName);
+					await Complete(stepSubject, cancellationToken);
 					_logger.LogInformation("File {FileName} downloaded", _targetFileName);
 					return;
 				case DownloadResult.AlreadyDownloaded:
@@ -94,6 +94,26 @@ internal sealed class DownloadFileMicroTask : IAppMicroTask
 					throw new InvalidOperationException($"Unknown download result {result}");
 			}
 		}
+	}
+
+	private async Task Complete(ISubject<MicroTaskStep> stepSubject, CancellationToken cancellationToken)
+	{
+		if (_downloadFileSource is not DownloadInfo { Hash: not null })
+		{
+			await _fileStorageService.Complete(_targetFileName, null, cancellationToken);
+			return;
+		}
+
+		using var hashProgress = new OperationProgress(MicroTaskDescription.CheckFileHash.Instance);
+		stepSubject.OnNext(new MicroTaskStep.Progress(hashProgress));
+		await _fileStorageService.Complete(
+			_targetFileName,
+			p =>
+			{
+				hashProgress.ReportProgress(p);
+				return ValueTask.CompletedTask;
+			},
+			cancellationToken);
 	}
 
 	private static async Task WaitForResume(DownloadProgress downloadProgress, CancellationToken cancellationToken)

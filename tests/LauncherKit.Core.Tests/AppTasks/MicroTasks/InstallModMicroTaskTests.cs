@@ -1,4 +1,5 @@
-using FomodInstaller.Scripting.XmlScript;
+﻿using FomodInstaller.Scripting.XmlScript;
+using LauncherKit.Infrastructure;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using R3;
@@ -7,6 +8,7 @@ using LauncherKit.Core.Choices;
 using LauncherKit.Core.Feed.Mods;
 using LauncherKit.Core.FileStorage;
 using LauncherKit.Core.Fomod;
+using LauncherKit.Core.Models;
 using LauncherKit.Core.Services.Abstractions;
 
 namespace LauncherKit.Core.Tests.AppTasks.MicroTasks;
@@ -29,7 +31,7 @@ public sealed class InstallModMicroTaskTests
 			.Setup(x => x.IsFomodArchive(ArchivePath, CancellationToken.None))
 			.ReturnsAsync(false);
 		mocker.GetMock<IModOrganizerService>()
-			.Setup(x => x.InstallMod(ModName, ArchivePath, Placement, CancellationToken.None))
+			.Setup(x => x.InstallMod(ModName, ArchivePath, Placement, It.IsAny<Action<double>?>(), CancellationToken.None))
 			.Returns(Task.CompletedTask);
 		var sut = CreateSut(mocker, Placement);
 		using var subject = new Subject<MicroTaskStep>();
@@ -60,7 +62,7 @@ public sealed class InstallModMicroTaskTests
 				It.Is<IReadOnlyList<ConfiguredInstallStep>>(steps => steps.Count == installSteps.Count
 					&& steps[1].Step == selectedStep
 					&& steps[1].SelectedOptions.SequenceEqual(new[] { selectedOption })),
-				CancellationToken.None))
+				It.IsAny<Action<double>?>(), It.IsAny<Action?>(), CancellationToken.None))
 			.Returns(Task.CompletedTask);
 		var fomodInstallService = mocker.GetMock<IFomodInstallService>();
 		fomodInstallService.Setup(x => x.IsFomodArchive(ArchivePath, CancellationToken.None)).ReturnsAsync(true);
@@ -100,8 +102,73 @@ public sealed class InstallModMicroTaskTests
 		installer.VerifyAll();
 		Assert.That(calls, Is.EqualTo(new[] { "move", "activate" }));
 		modOrganizer.Verify(
-			x => x.InstallMod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ModPlacement?>(), It.IsAny<CancellationToken>()),
+			x => x.InstallMod(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ModPlacement?>(), It.IsAny<Action<double>?>(),
+				It.IsAny<CancellationToken>()),
 			Times.Never);
+	}
+
+	[Test]
+	public async Task Execute_FomodExtractionFinished_EndsExtractionProgressBeforeIndeterminateInstallation()
+	{
+		// Arrange
+		var xml = await File.ReadAllTextAsync(Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "ModuleConfig.xml"));
+		var installSteps = new XmlScriptType().LoadScript(xml, true).InstallSteps;
+		var mocker = CreateMocker();
+		mocker.GetMock<IFileStorageService>().Setup(x => x.GetFilePath(ArchiveName)).Returns(ArchivePath);
+		var installer = mocker.GetMock<IFomodInstaller>();
+		installer.SetupGet(x => x.Title).Returns("Example FOMOD");
+		installer.SetupGet(x => x.InstallSteps).Returns(installSteps);
+		installer.Setup(x => x.Install(It.IsAny<IReadOnlyList<ConfiguredInstallStep>>(), It.IsAny<Action<double>?>(),
+				It.IsAny<Action?>(), CancellationToken.None))
+			.Callback<IReadOnlyList<ConfiguredInstallStep>, Action<double>?, Action?, CancellationToken>((_, progress, extracted, _) =>
+			{
+				progress!(0.5);
+				extracted!();
+			})
+			.Returns(Task.CompletedTask);
+		var fomodInstallService = mocker.GetMock<IFomodInstallService>();
+		fomodInstallService.Setup(x => x.IsFomodArchive(ArchivePath, CancellationToken.None)).ReturnsAsync(true);
+		fomodInstallService.Setup(x => x.CreateInstaller(ArchivePath, ModName, CancellationToken.None))
+			.ReturnsAsync(installer.Object);
+		mocker.GetMock<IModOrganizerService>()
+			.Setup(x => x.ActivateMod(ModName, true, true, CancellationToken.None))
+			.Returns(Task.CompletedTask);
+		var sut = CreateSut(mocker, null);
+		using var subject = new Subject<MicroTaskStep>();
+		var steps = new List<(string Kind, object? Operation, double ExtractionProgress, bool IsExtractionCompleted)>();
+		IOperationProgress? extraction = null;
+		var isExtractionCompleted = false;
+		using var progressSubscriptions = new CompositeDisposable();
+		using var subscription = subject.Subscribe(step =>
+		{
+			Action handle = step switch
+			{
+				MicroTaskStep.SelectChoices(var context) => () => context.SetResult(context.Steps
+					.Select(choiceStep => new ChoiceStepSelection { Step = choiceStep, SelectedOptions = [] })
+					.ToList()),
+				MicroTaskStep.Progress(var progress) => () =>
+				{
+					extraction = progress;
+					steps.Add(("progress", progress.Operation.Value, 0, false));
+					progressSubscriptions.Add(progress.ProgressObservable.Subscribe(_ => { }, _ => isExtractionCompleted = true));
+				},
+				MicroTaskStep.MicroOperation(var operation) => () =>
+					steps.Add(("operation", operation?.Value, extraction?.Progress ?? 0, isExtractionCompleted)),
+				MicroTaskStep.ConfirmModUpgrades => static () => { },
+			};
+			handle();
+		});
+
+		// Act
+		await sut.Execute(subject, CancellationToken.None);
+
+		// Assert
+		Assert.That(steps, Is.EqualTo(new (string, object?, double, bool)[]
+		{
+			("operation", MicroTaskDescription.ConfigureMod.Instance, 0, false),
+			("progress", new MicroTaskDescription.ExtractArchive(ArchiveName), 0, false),
+			("operation", MicroTaskDescription.Installing.Instance, 0.5, true),
+		}));
 	}
 
 	[Test]
