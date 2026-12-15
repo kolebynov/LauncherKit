@@ -1,4 +1,4 @@
-using R3;
+﻿using R3;
 using LauncherKit.Core.FileStorage;
 using LauncherKit.Core.Models;
 using LauncherKit.Core.Services.Abstractions;
@@ -35,8 +35,10 @@ internal sealed class ExtractSevenZipEntryMicroTask : IAppMicroTask
 		var archivePath = _fileStorageService.GetFilePath(_archiveName)!;
 		if (await _sevenZipService.ContainsEntry(archivePath, _entryPath, cancellationToken))
 		{
+			using var progress = new OperationProgress(Description);
+			stepSubject.OnNext(new MicroTaskStep.Progress(progress));
 			await _sevenZipService.ExtractEntriesFromArchive([_entryPath], archivePath, _destinationDirectory, true,
-				cancellationToken);
+				progress.ReportProgress, cancellationToken);
 		}
 	}
 }

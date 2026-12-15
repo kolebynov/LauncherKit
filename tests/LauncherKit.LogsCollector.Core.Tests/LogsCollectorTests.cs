@@ -182,13 +182,12 @@ public sealed class LogsCollectorTests
 		using var temp = new TempDirectory();
 		var pluginFile = temp.CreateFile("plugin.txt", "consumer diagnostic");
 		var output = temp.Combine("output");
-		var mocker = new AutoMocker(MockBehavior.Strict);
-		mocker.GetMock<IFileSystemUtils>().Setup(x => x.EnsureDirectoryExists(output, true))
+		var fileSystemUtils = new AutoMocker(MockBehavior.Strict).GetMock<IFileSystemUtils>();
+		fileSystemUtils.Setup(x => x.EnsureDirectoryExists(output, true))
 			.Callback(() => Directory.CreateDirectory(output));
-		mocker.Use<IEnumerable<ILogsSource>>([new DiagnosticSource(pluginFile)]);
-		mocker.Use<ILogger<LogsCollector>>(NullLogger<LogsCollector>.Instance);
-		mocker.Use<TimeProvider>(TimeProvider.System);
-		var sut = mocker.CreateInstance<LogsCollector>();
+		// A custom host without an ISystemInfoProbe gets no system report.
+		var sut = new LogsCollector(fileSystemUtils.Object, [new DiagnosticSource(pluginFile)],
+			NullLogger<LogsCollector>.Instance, TimeProvider.System);
 
 		Assert.That(await sut.CollectLogs(output, "consumer-install", CancellationToken.None), Is.Null);
 		using var archive = ZipFile.OpenRead(Path.Combine(output, "collected_logs.zip"));

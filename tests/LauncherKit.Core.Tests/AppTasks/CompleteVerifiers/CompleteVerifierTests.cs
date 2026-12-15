@@ -1,4 +1,4 @@
-using R3;
+﻿using R3;
 using LauncherKit.Core.AppTasks.CompleteVerifiers;
 using LauncherKit.Core.AppTasks.MicroTasks;
 using LauncherKit.TestSupport;
@@ -8,16 +8,17 @@ namespace LauncherKit.Core.Tests.AppTasks.CompleteVerifiers;
 [TestFixture]
 public sealed class FileExistsVerifierTests
 {
-	[TestCase(false, true)]
-	[TestCase(true, false)]
-	public async Task IsTaskComplete_FileExists_AppliesInvertFlag(bool invert, bool expected)
+	[TestCase(true, true, true)]
+	[TestCase(true, false, false)]
+	[TestCase(false, true, false)]
+	public async Task IsTaskComplete_Files_ReturnsWhetherAllExist(bool firstExists, bool secondExists, bool expected)
 	{
 		// Arrange
 		using var temp = new TempDirectory();
-		var path = temp.CreateFile("complete.marker");
+		var first = firstExists ? temp.CreateFile("7z.exe") : temp.Combine("7z.exe");
+		var second = secondExists ? temp.CreateFile("7z.dll") : temp.Combine("7z.dll");
 		var mocker = new AutoMocker(MockBehavior.Strict);
-		mocker.Use(path);
-		mocker.Use(invert);
+		mocker.Use<IReadOnlyList<string>>([first, second]);
 		var sut = mocker.CreateInstance<FileExistsVerifier>(enablePrivate: true);
 
 		// Act
@@ -25,23 +26,6 @@ public sealed class FileExistsVerifierTests
 
 		// Assert
 		Assert.That(result, Is.EqualTo(expected));
-	}
-
-	[Test]
-	public async Task IsTaskComplete_FileMissing_ReturnsFalse()
-	{
-		// Arrange
-		using var temp = new TempDirectory();
-		var mocker = new AutoMocker(MockBehavior.Strict);
-		mocker.Use(temp.Combine("missing"));
-		mocker.Use(false);
-		var sut = mocker.CreateInstance<FileExistsVerifier>(enablePrivate: true);
-
-		// Act
-		var result = await sut.IsTaskComplete(CancellationToken.None);
-
-		// Assert
-		Assert.That(result, Is.False);
 	}
 }
 

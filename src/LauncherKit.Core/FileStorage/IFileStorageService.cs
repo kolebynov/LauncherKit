@@ -18,9 +18,12 @@ public interface IFileStorageService : IDisposable
 		string uniqueFileName, Func<double, ValueTask>? progressTracker, CancellationToken cancellationToken);
 
 	/// <summary>
-	/// Publishes the fully downloaded in-progress file under its final name and marks it finished.
+	/// Publishes the fully downloaded in-progress file under its final name and marks it finished. A file with
+	/// an expected hash is hashed first; on a mismatch the in-progress file and its progress are discarded, so
+	/// the next attempt downloads it from the beginning.
 	/// </summary>
-	void Complete(string uniqueFileName);
+	/// <exception cref="Exceptions.DownloadedFileHashMismatchException">The downloaded bytes have another hash.</exception>
+	Task Complete(string uniqueFileName, Func<double, ValueTask>? progressTracker, CancellationToken cancellationToken);
 
 	/// <summary>
 	/// Moves partial downloads written by launchers that stored them at the final path into the

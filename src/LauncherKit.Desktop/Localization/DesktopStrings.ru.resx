@@ -37,6 +37,7 @@
 	<data name="ExceptionDeleteSave" xml:space="preserve"><value>Не удалось удалить сохранение {0}.</value></data>
 	<data name="ExceptionDownloadServers" xml:space="preserve"><value>Не удалось скачать файл: серверы загрузки недоступны. Проверьте подключение к интернету и повторите попытку позже.</value></data>
 	<data name="ExceptionDownloadStalled" xml:space="preserve"><value>Данные не поступали в течение {0}. Повторите попытку.</value></data>
+	<data name="ExceptionDownloadedFileHashMismatch" xml:space="preserve"><value>Проверка целостности файла „{0}“ не пройдена. Нажмите „Повторить“, чтобы скачать файл заново.</value></data>
 	<data name="ExceptionDuplicatePlugin" xml:space="preserve"><value>Плагин {0} встречается несколько раз.</value></data>
 	<data name="ExceptionLocalSavesDisabled" xml:space="preserve"><value>Локальные сохранения отключены для профиля {0}.</value></data>
 	<data name="ExceptionModDependencyUnavailable" xml:space="preserve"><value>Не удалось установить ни один из модов, необходимых для {0}. {1}</value></data>

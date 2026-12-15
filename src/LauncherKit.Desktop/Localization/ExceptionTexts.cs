@@ -33,6 +33,7 @@ public sealed class ExceptionTexts(IStringLocalizer<DesktopStrings> strings)
 		ModOrganizerAlreadyRunningException => strings[DesktopStrings.ExceptionModOrganizerRunning],
 		DownloadServersUnavailableException => strings[DesktopStrings.ExceptionDownloadServers],
 		DownloadStalledException e => strings[DesktopStrings.ExceptionDownloadStalled, e.Timeout],
+		DownloadedFileHashMismatchException e => strings[DesktopStrings.ExceptionDownloadedFileHashMismatch, e.FileName],
 		OAuthAuthorizationException { Error: OAuthAuthorizationException.AccessDeniedError } e => strings[DesktopStrings.ExceptionOAuthCancelled, e.Provider],
 		OAuthAuthorizationException e => strings[DesktopStrings.ExceptionOAuth, e.Provider, e.Error],
 		SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } => strings[DesktopStrings.ExceptionOAuthPort],

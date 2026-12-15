@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging.Abstractions;
+﻿using Microsoft.Extensions.Logging.Abstractions;
 using LauncherKit.Core.Fomod;
 using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
@@ -35,7 +35,7 @@ public sealed class FomodInstallServiceTests
 		mocker.GetMock<ISevenZipService>()
 			.Setup(x => x.ExtractEntriesFromArchive(
 				It.Is<IEnumerable<string>>(paths => paths.SequenceEqual(new[] { "FOMOD/ModuleConfig.xml" })),
-				"archive.7z", extractionDirectory, false, CancellationToken.None))
+				"archive.7z", extractionDirectory, false, null, CancellationToken.None))
 			.Callback(() => File.Copy(
 				Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "ModuleConfig.xml"),
 				Path.Combine(extractionDirectory, "ModuleConfig.xml"), overwrite: true))
@@ -45,12 +45,12 @@ public sealed class FomodInstallServiceTests
 		mocker.GetMock<ISevenZipService>()
 			.Setup(x => x.ExtractEntriesFromArchive(
 				It.Is<IEnumerable<string>>(paths => paths.SequenceEqual(new[] { "1. MD's Graphics Lite - Part 1" })),
-				"archive.7z", extractionDirectory, true, CancellationToken.None))
+				"archive.7z", extractionDirectory, true, null, CancellationToken.None))
 			.Returns(Task.CompletedTask);
 
 		// Act
 		var installer = await sut.CreateInstaller("archive.7z", "Example Mod", CancellationToken.None);
-		await installer.Install([], CancellationToken.None);
+		await installer.Install([], null, null, CancellationToken.None);
 
 		// Assert
 		Assert.Multiple(() =>

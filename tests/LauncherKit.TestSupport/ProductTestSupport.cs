@@ -24,6 +24,7 @@ public static class ProductTestSupport
 		UserModsSeparator = "USER MODS",
 		RequiredSkyrimVersion = "1.5.97.0",
 		RegistryKey = @"HKEY_CURRENT_USER\Software\Example\Example Launcher",
+		Version = "1.0.0",
 	};
 
 	public static AutoMocker CreateMocker(MockBehavior behavior = MockBehavior.Strict)

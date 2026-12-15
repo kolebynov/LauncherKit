@@ -1,4 +1,4 @@
-using LauncherKit.Infrastructure;
+﻿using LauncherKit.Infrastructure;
 using Microsoft.Extensions.Logging;
 using R3;
 using LauncherKit.Core.Choices;
@@ -6,6 +6,7 @@ using LauncherKit.Core.Feed.Mods;
 using LauncherKit.Core.FileStorage;
 using LauncherKit.Core.Fomod;
 using LauncherKit.Core.Services.Abstractions;
+using LauncherKit.Core.Models;
 
 namespace LauncherKit.Core.AppTasks.MicroTasks;
 
@@ -42,7 +43,9 @@ internal sealed class InstallModMicroTask : IAppMicroTask
 
 		if (!await _fomodInstallService.IsFomodArchive(archivePath, cancellationToken))
 		{
-			await _modOrganizerService.InstallMod(_modName, archivePath, _placement, cancellationToken);
+			using var progress = new OperationProgress(Description);
+			stepSubject.OnNext(new MicroTaskStep.Progress(progress));
+			await _modOrganizerService.InstallMod(_modName, archivePath, _placement, progress.ReportProgress, cancellationToken);
 			return;
 		}
 
@@ -56,8 +59,19 @@ internal sealed class InstallModMicroTask : IAppMicroTask
 		_logger.LogInformation("Waiting for FOMOD configuration...");
 		var selections = await choiceSelectionContext.ResultTask;
 
-		stepSubject.OnNext(new MicroTaskStep.MicroOperation(MicroTaskDescription.Installing.Instance));
-		await fomodInstaller.Install(fomodChoices.ToConfiguredInstallSteps(selections), cancellationToken);
+		var extraction = new MicroTaskDescription.ExtractArchive(_archiveName);
+		using var extractionProgress = new OperationProgress(extraction);
+		stepSubject.OnNext(new MicroTaskStep.Progress(extractionProgress));
+		// Moving the extracted files can take long (a copy across volumes) and reports no progress, so the extraction
+		// percentage ends before it and the installation is shown as indeterminate.
+		await fomodInstaller.Install(fomodChoices.ToConfiguredInstallSteps(selections), extractionProgress.ReportProgress,
+			() =>
+			{
+				extractionProgress.Dispose();
+				stepSubject.OnNext(new MicroTaskStep.MicroOperation(MicroTaskDescription.Installing.Instance));
+			},
+			cancellationToken);
+
 		if (_placement != null)
 		{
 			await _modOrganizerService.PlaceMod(_modName, _placement, cancellationToken);

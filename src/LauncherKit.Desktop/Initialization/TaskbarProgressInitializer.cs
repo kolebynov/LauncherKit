@@ -52,21 +52,24 @@ public sealed class TaskbarProgressInitializer : IConfiguredScopeInitializer, ID
 				AppTaskQueue.Event.MicroTaskStarted(_, _, var steps) => () =>
 				{
 					SetIndeterminateState();
-					var compositeDisposable = new CompositeDisposable();
+					var progressSubscription = new SerialDisposable();
 					var stepsSub = steps.Subscribe(step =>
 					{
-						var operationProgress = step switch
+						Action handleStep = step switch
 						{
-							MicroTaskStep.Progress(var progress) => progress,
-							MicroTaskStep.MicroOperation or MicroTaskStep.SelectChoices or MicroTaskStep.ConfirmModUpgrades => null,
+							MicroTaskStep.Progress(var progress) => () =>
+								progressSubscription.Disposable = SubscribeOperationProgress(progress),
+							MicroTaskStep.MicroOperation => () =>
+							{
+								// An operation without progress follows: the previous percentage no longer applies.
+								progressSubscription.Disposable = null;
+								SetIndeterminateState();
+							},
+							MicroTaskStep.SelectChoices or MicroTaskStep.ConfirmModUpgrades => static () => { },
 						};
-						if (operationProgress != null)
-						{
-							compositeDisposable.Add(SubscribeOperationProgress(operationProgress));
-						}
+						handleStep();
 					});
-					compositeDisposable.Add(stepsSub);
-					microTasksSubscription.Disposable = compositeDisposable;
+					microTasksSubscription.Disposable = Disposable.Combine(stepsSub, progressSubscription);
 				},
 				AppTaskQueue.Event.TaskFailed => () =>
 				{

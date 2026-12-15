@@ -7,8 +7,8 @@ namespace LauncherKit.ProductIdentity.Generator;
 
 /// <summary>
 /// Emits <c>ProductIdentity</c> (one constant per identity value and <c>CreateOptions()</c> building
-/// <c>LauncherProductOptions</c>) from the consumer's <c>Launcher*</c> MSBuild properties, which
-/// <c>LauncherKit.Product.props</c> makes visible to the compiler. A missing or blank property fails the build.
+/// <c>LauncherProductOptions</c>) from the consumer's <c>Launcher*</c> MSBuild properties and the SDK's <c>Version</c>,
+/// which <c>LauncherKit.Product.props</c> makes visible to the compiler. A missing or blank property fails the build.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ProductIdentityGenerator : IIncrementalGenerator
@@ -36,6 +36,12 @@ public sealed class ProductIdentityGenerator : IIncrementalGenerator
 		"RequiredSkyrimVersion",
 		"RegistryKey",
 	];
+
+	/// <summary>
+	/// The SDK's effective build version (<c>VersionPrefix[-VersionSuffix]</c>), generated verbatim as the
+	/// <c>LauncherProductOptions.Version</c> property of the same name.
+	/// </summary>
+	public const string VersionProperty = "Version";
 
 	private const string ModpackVersionFile = "ModpackVersionFile";
 
@@ -72,6 +78,7 @@ public sealed class ProductIdentityGenerator : IIncrementalGenerator
 		var missing = new List<string>();
 		var @namespace = Read(options, NamespaceProperty, missing);
 		var values = OptionNames.Select(name => (Name: name, Value: Read(options, "Launcher" + name, missing))).ToList();
+		values.Add((VersionProperty, Read(options, VersionProperty, missing)));
 		if (missing.Count > 0)
 		{
 			return (string.Empty, string.Join(";", missing));

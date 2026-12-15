@@ -164,6 +164,7 @@ public static class ServiceCollectionExtensions
 		services.TryAddEnumerable(ServiceDescriptor.Singleton<LogsCollector.Core.ILogsSource, LogsCollector.Core.LauncherLogsSource>());
 		services.TryAddEnumerable(ServiceDescriptor.Singleton<LogsCollector.Core.ILogsSource, LogsCollector.Core.SkseLogsSource>());
 		services.TryAddEnumerable(ServiceDescriptor.Singleton<LogsCollector.Core.ILogsSource, LogsCollector.Core.ModOrganizerLogsSource>());
+		services.TryAddSingleton<LogsCollector.Core.ISystemInfoProbe, LogsCollector.Core.WindowsSystemInfoProbe>();
 		services.TryAddSingleton<IProcessRunner, ProcessRunner>();
 		services.TryAddSingleton<IRegistryManager, RegistryManager>();
 		services.TryAddSingleton<ISettingsFileStore, AppSettingsOverrideFileStore>();

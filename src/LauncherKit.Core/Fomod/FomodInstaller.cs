@@ -36,7 +36,8 @@ public sealed class FomodInstaller : IFomodInstaller
 		_fileSystemUtils = fileSystemUtils;
 	}
 
-	public async Task Install(IReadOnlyList<ConfiguredInstallStep> configuredInstallSteps, CancellationToken cancellationToken)
+	public async Task Install(IReadOnlyList<ConfiguredInstallStep> configuredInstallSteps, Action<double>? extractionProgress,
+		Action? extracted, CancellationToken cancellationToken)
 	{
 		var configuredInstallStepsStr = string.Join(
 			'\n',
@@ -50,13 +51,18 @@ public sealed class FomodInstaller : IFomodInstaller
 				.SelectMany(step => step.SelectedOptions.SelectMany(option => option.Files))))
 			.ToArray();
 		_logger.LogInformation("Extracting {Count} directories from archive", dirsToExtract.Length);
-		await _sevenZipService.ExtractEntriesFromArchive(dirsToExtract, _archivePath, tempDirectory, true, cancellationToken);
+		await _sevenZipService.ExtractEntriesFromArchive(dirsToExtract, _archivePath, tempDirectory, true, extractionProgress,
+			cancellationToken);
+		extracted?.Invoke();
 
 		var modDirectory = Path.Combine(_modOrganizerDirectory, "mods", _modName);
-		_fileSystemUtils.SafeDeleteDirectory(modDirectory);
-
+		// Deletion and move form one work item: cancelled before it starts, the existing mod directory stays intact.
 		await Task.Factory.StartNew(
-			() => _fileSystemUtils.MoveContents(Directory.EnumerateDirectories(tempDirectory).Order(_pathComparer), modDirectory),
+			() =>
+			{
+				_fileSystemUtils.SafeDeleteDirectory(modDirectory);
+				_fileSystemUtils.MoveContents(Directory.EnumerateDirectories(tempDirectory).Order(_pathComparer), modDirectory);
+			},
 			cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 	}
 

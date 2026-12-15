@@ -37,7 +37,7 @@ public sealed class FomodInstallService : IFomodInstallService
 		using var tempDirectoryHandle = _tempStorageService.CreateTempDirectory();
 		var tempDirectory = tempDirectoryHandle.Path;
 		await _sevenZipService.ExtractEntriesFromArchive([ModuleConfigPath], archivePath,
-			tempDirectory, false, cancellationToken);
+			tempDirectory, false, null, cancellationToken);
 		var moduleConfigData = await File.ReadAllTextAsync(Path.Combine(tempDirectory, "ModuleConfig.xml"), cancellationToken);
 		var graphPackScript = new XmlScriptType().LoadScript(moduleConfigData, true);
 		return new FomodInstaller(_sevenZipService, _tempStorageService, _logger, _fileSystemUtils, _pathComparer, graphPackScript,

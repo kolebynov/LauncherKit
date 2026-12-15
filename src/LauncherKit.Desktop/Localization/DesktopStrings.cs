@@ -36,6 +36,7 @@ public sealed class DesktopStrings
 	public const string ExceptionDeleteSave = nameof(ExceptionDeleteSave);
 	public const string ExceptionDownloadServers = nameof(ExceptionDownloadServers);
 	public const string ExceptionDownloadStalled = nameof(ExceptionDownloadStalled);
+	public const string ExceptionDownloadedFileHashMismatch = nameof(ExceptionDownloadedFileHashMismatch);
 	public const string ExceptionDuplicatePlugin = nameof(ExceptionDuplicatePlugin);
 	public const string ExceptionLocalSavesDisabled = nameof(ExceptionLocalSavesDisabled);
 	public const string ExceptionModDependencyUnavailable = nameof(ExceptionModDependencyUnavailable);

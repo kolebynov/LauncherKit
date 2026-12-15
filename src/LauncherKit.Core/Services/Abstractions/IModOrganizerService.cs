@@ -13,9 +13,11 @@ public interface IModOrganizerService
 
 	/// <summary>
 	/// Extracts the archive into the mod's directory and activates the mod and its plugins in the selected profile,
-	/// at <paramref name="placement"/> when set (see <see cref="PlaceMod"/>).
+	/// at <paramref name="placement"/> when set (see <see cref="PlaceMod"/>). <paramref name="extractionProgress"/>
+	/// receives the extraction progress (see <see cref="ISevenZipService.ExtractArchive"/>).
 	/// </summary>
-	Task InstallMod(string modName, string archivePath, ModPlacement? placement, CancellationToken cancellationToken);
+	Task InstallMod(string modName, string archivePath, ModPlacement? placement, Action<double>? extractionProgress,
+		CancellationToken cancellationToken);
 
 	/// <summary>
 	/// Moves the mod in the selected profile's mod list, keeping its activation state (a mod not listed yet is added

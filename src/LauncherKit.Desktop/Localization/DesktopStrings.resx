@@ -37,6 +37,7 @@
 	<data name="ExceptionDeleteSave" xml:space="preserve"><value>Could not delete save {0}.</value></data>
 	<data name="ExceptionDownloadServers" xml:space="preserve"><value>Download servers are unavailable. Check your internet connection and try again later.</value></data>
 	<data name="ExceptionDownloadStalled" xml:space="preserve"><value>No download data was received for {0}. Try again.</value></data>
+	<data name="ExceptionDownloadedFileHashMismatch" xml:space="preserve"><value>Integrity check of file “{0}” failed. Click “Retry” to download the file again.</value></data>
 	<data name="ExceptionDuplicatePlugin" xml:space="preserve"><value>Plugin {0} occurs more than once.</value></data>
 	<data name="ExceptionLocalSavesDisabled" xml:space="preserve"><value>Local saves are disabled for profile {0}.</value></data>
 	<data name="ExceptionModDependencyUnavailable" xml:space="preserve"><value>None of the mods required by {0} can be installed. {1}</value></data>

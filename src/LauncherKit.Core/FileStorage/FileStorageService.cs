@@ -288,7 +288,8 @@ public sealed class FileStorageService : IFileStorageService
 #pragma warning restore CA2000
 	}
 
-	public void Complete(string uniqueFileName)
+	public async Task Complete(
+		string uniqueFileName, Func<double, ValueTask>? progressTracker, CancellationToken cancellationToken)
 	{
 		var fileInfo = GetFileInfo(uniqueFileName, true);
 		if (fileInfo == null)
@@ -310,9 +311,38 @@ public sealed class FileStorageService : IFileStorageService
 				$"File {uniqueFileName} cannot be completed, the download is not finished");
 		}
 
+		if (fileInfo.Hash is { } expectedHash)
+		{
+			var actualHash = await _hashCalculator.HashFile(inProgressPath, progressTracker, cancellationToken);
+			cancellationToken.ThrowIfCancellationRequested();
+			if (actualHash != expectedHash)
+			{
+				DiscardCorruptDownload(fileInfo, expectedHash, actualHash);
+			}
+		}
+
 		_fileSystemUtils.MoveFile(inProgressPath, fileInfo.Path, true);
 		MarkFinished(fileInfo);
 		_logger.LogInformation("File {FileName} is completed", uniqueFileName);
+	}
+
+	/// <summary>
+	/// Removes the downloaded bytes and their progress, so the next attempt downloads the file from the beginning.
+	/// </summary>
+	/// <exception cref="DownloadedFileHashMismatchException">Always, once the download is discarded.</exception>
+	private void DiscardCorruptDownload(FileInfo fileInfo, Sha256Hash expectedHash, Sha256Hash actualHash)
+	{
+		_logger.LogError(
+			"Downloaded file {FileName} does not match the expected hash, expected hash = {ExpectedHash}, calculated hash = {CalculatedHash}",
+			fileInfo.FileName, expectedHash.ToString(), actualHash.ToString());
+
+		if (DeleteFromDisk(GetInProgressPath(fileInfo.Path)) is { } failure)
+		{
+			throw ToException(failure);
+		}
+
+		_dbContext.Execute(DeleteFilePartsSql, ("$fileName", fileInfo.FileName));
+		throw new DownloadedFileHashMismatchException(fileInfo.FileName, expectedHash, actualHash);
 	}
 
 	public void MigrateLegacyPartialDownloads()
@@ -411,18 +441,20 @@ public sealed class FileStorageService : IFileStorageService
 
 	private void DeleteOrThrow(string uniqueFileName)
 	{
-		Exception? failure = Delete(uniqueFileName) switch
+		var result = Delete(uniqueFileName);
+		if (result is not DeleteResult.Deleted)
 		{
-			DeleteResult.Deleted => null,
-			DeleteResult.FileInUse(var path) => new StoredFileInUseException(path),
-			DeleteResult.AccessDenied(var path) => new StoredFileAccessDeniedException(path),
-			DeleteResult.Error(var path, var exception) => new StoredFileDeletionException(path, exception),
-		};
-		if (failure != null)
-		{
-			throw failure;
+			throw ToException(result);
 		}
 	}
+
+	private static Exception ToException(DeleteResult failure) => failure switch
+	{
+		DeleteResult.Deleted => throw new ArgumentException("Deletion succeeded", nameof(failure)),
+		DeleteResult.FileInUse(var path) => new StoredFileInUseException(path),
+		DeleteResult.AccessDenied(var path) => new StoredFileAccessDeniedException(path),
+		DeleteResult.Error(var path, var exception) => new StoredFileDeletionException(path, exception),
+	};
 
 	/// <summary>A finished file is published under its final name and keeps no in-progress leftovers.</summary>
 	private void MarkFinished(FileInfo fileInfo)

@@ -1,12 +1,15 @@
+using System.Security.Cryptography;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using R3;
 using LauncherKit.Core.AppTasks.MicroTasks;
 using LauncherKit.Core.Exceptions;
+using LauncherKit.Core.Feed;
 using LauncherKit.Core.FileSources;
 using LauncherKit.Core.FileStorage;
 using LauncherKit.Core.Models;
 using LauncherKit.Core.Services.Abstractions;
+using LauncherKit.Core.Utils;
 using LauncherKit.Core.Tests.FileStorage;
 using LauncherKit.Core.Tests.TestSupport;
 using LauncherKit.Infrastructure;
@@ -65,7 +68,7 @@ public sealed class DownloadFileMicroTaskTests
 
 		// Assert
 		storageMock.Verify(
-			x => x.Complete("archive.bin"),
+			x => x.Complete("archive.bin", null, It.IsAny<CancellationToken>()),
 			Times.Once);
 	}
 
@@ -224,7 +227,7 @@ public sealed class DownloadFileMicroTaskTests
 		await sut.Execute(subject, CancellationToken.None);
 
 		// Assert
-		storageMock.Verify(x => x.Complete("archive.bin"), Times.Once);
+		storageMock.Verify(x => x.Complete("archive.bin", null, It.IsAny<CancellationToken>()), Times.Once);
 	}
 
 	[Test]
@@ -272,7 +275,82 @@ public sealed class DownloadFileMicroTaskTests
 
 		// Assert
 		Assert.That(attempts, Is.EqualTo(2));
-		storageMock.Verify(x => x.Complete("archive.bin"), Times.Once);
+		storageMock.Verify(x => x.Complete("archive.bin", null, It.IsAny<CancellationToken>()), Times.Once);
+	}
+
+	[Test]
+	public async Task Execute_FeedFileHashMismatch_FailsAndRetryDownloadsFromByteZero()
+	{
+		// Arrange
+		using var database = new SqliteDatabase();
+		using var context = database.CreateMigratedGlobalContext();
+		using var temp = new TempDirectory();
+		using var storage = FileStorageServiceTests.CreateSut(context, temp.Path, out var storageMocker);
+		var hashCalculator = new HashCalculator();
+		storageMocker.GetMock<IHashCalculator>()
+			.Setup(x => x.HashFile(It.IsAny<string>(), It.IsAny<Func<double, ValueTask>?>(),
+				It.IsAny<CancellationToken>()))
+			.Returns((string path, Func<double, ValueTask>? progress, CancellationToken ct) =>
+				hashCalculator.HashFile(path, progress, ct));
+		var payload = new byte[] { 1, 2, 3, 4 };
+		var downloadInfo = new DownloadInfo
+		{
+			S3Path = "files/archive.bin", Hash = new Sha256Hash(SHA256.HashData(payload)),
+		};
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		mocker.Use<DownloadFileSource>(downloadInfo);
+		mocker.Use<Microsoft.Extensions.Logging.ILogger<DownloadFileMicroTask>>(
+			NullLogger<DownloadFileMicroTask>.Instance);
+		mocker.Use<TimeProvider>(new FakeTimeProvider());
+		mocker.Use<IFileStorageService>(storage);
+		mocker.Use<IDownloadServerFallback>(new SingleServerFallback());
+		var source = mocker.GetMock<IFileSource>();
+		source.Setup(x => x.GetFileSize(It.IsAny<CancellationToken>())).ReturnsAsync(payload.Length);
+		source.Setup(x => x.GetHash(It.IsAny<CancellationToken>())).ReturnsAsync(downloadInfo.Hash);
+		source.Setup(x => x.IsOffsetSupported(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+		mocker.GetMock<IFeedFileSourceFactory>()
+			.Setup(x => x.Create(downloadInfo, SingleServerFallback.BaseUri))
+			.Returns(source.Object);
+		var servedPayloads = new Queue<byte[]>([[9, 9, 9, 9], payload]);
+		var startOffsets = new List<long>();
+		mocker.GetMock<IFileSourceDownloader>()
+			.Setup(x => x.Download(source.Object, It.IsAny<OpenedFile>(),
+				It.IsAny<Func<DownloadFileProgress, ValueTask>?>(), It.IsAny<CancellationToken>()))
+			.Returns(async (IFileSource _, OpenedFile destination, Func<DownloadFileProgress, ValueTask>? _,
+				CancellationToken ct) =>
+			{
+				startOffsets.Add(destination.WrittenBytes);
+				await destination.WriteAsync(0, servedPayloads.Dequeue(), ct);
+			});
+		var sut = mocker.CreateInstance<DownloadFileMicroTask>(enablePrivate: true);
+		using var subject = new Subject<MicroTaskStep>();
+		var finalPath = Path.Combine(temp.Path, "Downloads", "archive.bin");
+
+		// Act
+		var failure = await Assert.ThrowsAsync<DownloadedFileHashMismatchException>(
+			async () => await sut.Execute(subject, CancellationToken.None));
+		var publishedAfterFailure = File.Exists(finalPath);
+		await sut.Execute(subject, CancellationToken.None);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(failure.FileName, Is.EqualTo("archive.bin"));
+			Assert.That(publishedAfterFailure, Is.False);
+			Assert.That(startOffsets, Is.EqualTo(new long[] { 0, 0 }));
+			Assert.That(storage.IsFileFinished("archive.bin"), Is.True);
+			Assert.That(File.ReadAllBytes(finalPath), Is.EqualTo(payload));
+		});
+	}
+
+	/// <summary>Runs every operation once, on a single server.</summary>
+	private sealed class SingleServerFallback : IDownloadServerFallback
+	{
+		public static readonly Uri BaseUri = new("https://feed.test/");
+
+		public Task<T> Execute<T>(
+			string endpointKey, Func<Uri, CancellationToken, Task<T>> operation, CancellationToken cancellationToken) =>
+			operation(BaseUri, cancellationToken);
 	}
 
 	private static OpenedFile GetOpened(IFileStorageService.GetOrCreateResult result) =>
@@ -308,7 +386,7 @@ public sealed class DownloadFileMicroTaskTests
 		storageMock.Setup(x => x.GetOrCreate("archive.bin", fileSize, null))
 			.Returns(IFileStorageService.GetOrCreateResult.NeedAllocate.Instance);
 		storageMock.Setup(x => x.Allocate("archive.bin", It.IsAny<int>())).Returns(destination);
-		storageMock.Setup(x => x.Complete("archive.bin"));
+		storageMock.Setup(x => x.Complete("archive.bin", null, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 		return mocker;
 	}
 }

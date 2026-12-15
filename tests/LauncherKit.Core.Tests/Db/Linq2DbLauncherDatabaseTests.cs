@@ -123,7 +123,7 @@ public sealed class Linq2DbLauncherDatabaseTests
 			await opened.WriteAsync(1, new byte[5], CancellationToken.None);
 		}
 
-		sut.Complete("partial.bin");
+		await sut.Complete("partial.bin", null, CancellationToken.None);
 
 		// Assert
 		Assert.Multiple(() =>

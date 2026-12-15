@@ -11,21 +11,24 @@ public sealed class LogsCollector : ILogsCollector
 	private readonly IEnumerable<ILogsSource> _sources;
 	private readonly ILogger<LogsCollector> _logger;
 	private readonly TimeProvider _timeProvider;
+	private readonly ISystemInfoProbe? _systemInfoProbe;
 
+	/// <param name="systemInfoProbe">When set, every archive gets <c>system-info.txt</c> with a fresh snapshot.</param>
 	public LogsCollector(IFileSystemUtils fileSystemUtils, IEnumerable<ILogsSource> sources,
-		ILogger<LogsCollector> logger, TimeProvider timeProvider)
+		ILogger<LogsCollector> logger, TimeProvider timeProvider, ISystemInfoProbe? systemInfoProbe = null)
 	{
 		_fileSystemUtils = fileSystemUtils;
 		_sources = sources;
 		_logger = logger;
 		_timeProvider = timeProvider;
+		_systemInfoProbe = systemInfoProbe;
 	}
 
 	public Task<Exception?> CollectLogs(string outputFileDirectory, string? modOrganizerDirectory, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrEmpty(outputFileDirectory);
 
-		return new Collector(_fileSystemUtils, _sources, _logger, _timeProvider, outputFileDirectory,
+		return new Collector(_fileSystemUtils, _sources, _systemInfoProbe, _logger, _timeProvider, outputFileDirectory,
 			modOrganizerDirectory, cancellationToken).Collect();
 	}
 
@@ -33,17 +36,19 @@ public sealed class LogsCollector : ILogsCollector
 	{
 		private readonly IFileSystemUtils _fileSystemUtils;
 		private readonly IEnumerable<ILogsSource> _sources;
+		private readonly ISystemInfoProbe? _systemInfoProbe;
 		private readonly LogsCollectingLogger _logger;
 		private readonly string _outputFileDirectory;
 		private readonly string? _modOrganizerDirectory;
 		private readonly CancellationToken _cancellationToken;
 
-		public Collector(IFileSystemUtils fileSystemUtils, IEnumerable<ILogsSource> sources,
+		public Collector(IFileSystemUtils fileSystemUtils, IEnumerable<ILogsSource> sources, ISystemInfoProbe? systemInfoProbe,
 			ILogger logger, TimeProvider timeProvider, string outputFileDirectory, string? modOrganizerDirectory,
 			CancellationToken cancellationToken)
 		{
 			_fileSystemUtils = fileSystemUtils;
 			_sources = sources;
+			_systemInfoProbe = systemInfoProbe;
 			_logger = new LogsCollectingLogger(logger, timeProvider);
 			_outputFileDirectory = outputFileDirectory;
 			_modOrganizerDirectory = modOrganizerDirectory;
@@ -61,6 +66,10 @@ public sealed class LogsCollector : ILogsCollector
 
 				_fileSystemUtils.EnsureDirectoryExists(_outputFileDirectory);
 				logsZipArchive = new ZipArchive(File.Create(logsArchivePath), ZipArchiveMode.Create);
+				if (_systemInfoProbe != null)
+				{
+					await AddSystemInfo(logsZipArchive, _systemInfoProbe);
+				}
 
 				foreach (var source in _sources)
 				{
@@ -86,11 +95,27 @@ public sealed class LogsCollector : ILogsCollector
 			}
 		}
 
+		private async Task AddSystemInfo(ZipArchive logsZipArchive, ISystemInfoProbe probe)
+		{
+			_logger.LogInformation("Adding system information to logs archive");
+			// Hardware probes may be slow, so they never run on the caller's (possibly UI) thread.
+			var report = await Task.Run(() => SystemInfoReport.Create(probe, _logger, _cancellationToken), _cancellationToken);
+			var entry = logsZipArchive.CreateEntry(SystemInfoReport.EntryName);
+			await using var writer = new StreamWriter(await entry.OpenAsync(_cancellationToken), Encoding.UTF8);
+			await writer.WriteAsync(report.AsMemory(), _cancellationToken);
+		}
+
 		private async Task AddLogEntries(ZipArchive logsZipArchive, IEnumerable<LogFile> files)
 		{
 			foreach (var logFile in files)
 			{
 				var file = logFile.FilePath;
+				if (_systemInfoProbe != null && string.Equals(logFile.EntryName, SystemInfoReport.EntryName, StringComparison.OrdinalIgnoreCase))
+				{
+					_logger.LogWarning("Skipping {File}: its entry name is reserved for the system information", file);
+					continue;
+				}
+
 				_logger.LogInformation("Adding {File} to logs archive", file);
 				if (!File.Exists(file))
 				{

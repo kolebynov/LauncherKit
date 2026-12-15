@@ -20,6 +20,8 @@ public sealed class LauncherProductOptions
 	/// directories, e.g. <c>HKEY_CURRENT_USER\Software\Company\Product</c>.
 	/// </summary>
 	public required string RegistryKey { get; init; }
+	/// <summary>The running launcher's build version, e.g. <c>1.25.0</c> or <c>1.25.0-beta.42</c>.</summary>
+	public required string Version { get; init; }
 
 	/// <summary>Rejects an incomplete identity before configuration or installation state is accessed.</summary>
 	public void Validate()
@@ -37,6 +39,7 @@ public sealed class LauncherProductOptions
 		Require(UserModsSeparator, nameof(UserModsSeparator));
 		Require(RequiredSkyrimVersion, nameof(RequiredSkyrimVersion));
 		Require(RegistryKey, nameof(RegistryKey));
+		Require(Version, nameof(Version));
 
 		static void Require(string value, string name)
 		{
