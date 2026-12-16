@@ -8,21 +8,24 @@ using Microsoft.Extensions.Logging;
 namespace LauncherKit.Desktop.Interop;
 
 /// <summary>
-/// Opens the Windows shell folder picker (<c>IFileOpenDialog</c>) on a dedicated STA thread and resolves
-/// as soon as <see cref="IFileDialogEvents.OnFileOk"/> fires, avoiding Avalonia's post-close delay. Without a native
-/// owner window it uses the <see cref="IStorageProvider"/> picker.
+/// Opens the Windows shell file or folder picker (<c>IFileOpenDialog</c>) on a dedicated STA thread and resolves as soon
+/// as <see cref="IFileDialogEvents.OnFileOk"/> fires, avoiding Avalonia's post-close delay. Without a native owner
+/// window it uses the <see cref="IStorageProvider"/> picker.
 /// </summary>
-internal sealed partial class WindowsFolderPicker(IComObjectFactory comObjects, ILogger<WindowsFolderPicker> logger)
-	: IFolderPicker
+internal sealed partial class WindowsStoragePicker(IComObjectFactory comObjects, ILogger<WindowsStoragePicker> logger)
+	: IFolderPicker, IFilePicker
 {
 	private const uint FosPickFolders = 0x00000020;
 	private const uint FosForceFileSystem = 0x00000040;
 	private const uint FosNoValidate = 0x00000100;
 	private const uint FosPathMustExist = 0x00000800;
+	private const uint FosFileMustExist = 0x00001000;
 	private const uint FosNoTestFileCreate = 0x00010000;
 	private const uint FosDontAddToRecent = 0x02000000;
-	private const uint FolderPickerOptions =
-		FosPickFolders | FosForceFileSystem | FosNoValidate | FosPathMustExist | FosNoTestFileCreate | FosDontAddToRecent;
+	private const uint CommonPickerOptions =
+		FosForceFileSystem | FosNoValidate | FosPathMustExist | FosNoTestFileCreate | FosDontAddToRecent;
+	private const uint FolderPickerOptions = CommonPickerOptions | FosPickFolders;
+	private const uint FilePickerOptions = CommonPickerOptions | FosFileMustExist;
 
 	private const uint SigdnFileSysPath = 0x80058000;
 
@@ -37,8 +40,11 @@ internal sealed partial class WindowsFolderPicker(IComObjectFactory comObjects, 
 	private static readonly Guid FileOpenDialogClsid = new("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7");
 	private static readonly Guid FileDialogIidGuid = new(FileDialogIid);
 
-	private static readonly Action<ILogger, Exception?> LogPickFailed = LoggerMessage.Define(
+	private static readonly Action<ILogger, Exception?> LogPickFolderFailed = LoggerMessage.Define(
 		LogLevel.Error, new EventId(1, "FolderPickerFailed"), "The folder picker failed");
+
+	private static readonly Action<ILogger, Exception?> LogPickFileFailed = LoggerMessage.Define(
+		LogLevel.Error, new EventId(2, "FilePickerFailed"), "The file picker failed");
 
 	public async Task<string?> PickFolderAsync(nint? platformHandle, IStorageProvider storageProvider, string? title)
 	{
@@ -57,22 +63,64 @@ internal sealed partial class WindowsFolderPicker(IComObjectFactory comObjects, 
 		catch (Exception e)
 		{
 			// Callers are view event handlers (async void): an escaping exception would crash the application.
-			LogPickFailed(logger, e);
+			LogPickFolderFailed(logger, e);
 			return null;
 		}
 	}
 
-	private Task<string?> PickWindowsFolderAsync(nint ownerHwnd, string? title)
+	public async Task<string?> PickFileAsync(nint? platformHandle, IStorageProvider storageProvider, string? title,
+		string filterName, string pattern)
+	{
+		try
+		{
+			if (platformHandle is { } handle && handle != 0)
+				return await PickWindowsFileAsync(handle, title, filterName, pattern);
+
+			var files = await storageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+			{
+				Title = title,
+				AllowMultiple = false,
+				FileTypeFilter = [new FilePickerFileType(filterName) { Patterns = [pattern] }],
+			});
+			return files.Count > 0 ? files[0].TryGetLocalPath() : null;
+		}
+		catch (Exception e)
+		{
+			// Callers are view event handlers (async void): an escaping exception would crash the application.
+			LogPickFileFailed(logger, e);
+			return null;
+		}
+	}
+
+	private Task<string?> PickWindowsFolderAsync(nint ownerHwnd, string? title) =>
+		PickWindowsAsync(ownerHwnd, title, FolderPickerOptions, filterName: null, pattern: null);
+
+	private Task<string?> PickWindowsFileAsync(nint ownerHwnd, string? title, string filterName, string pattern) =>
+		PickWindowsAsync(ownerHwnd, title, FilePickerOptions, filterName, pattern);
+
+	private Task<string?> PickWindowsAsync(nint ownerHwnd, string? title, uint options, string? filterName, string? pattern)
 	{
 		var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
 		var thread = new Thread(() =>
 		{
+			nint filterSpec = 0;
+			nint filterNamePtr = 0;
+			nint patternPtr = 0;
 			try
 			{
 				var dialog = comObjects.CreateInstance<IFileDialog>(FileOpenDialogClsid, FileDialogIidGuid);
 				try
 				{
-					RunDialog(dialog, ownerHwnd, title, tcs);
+					if (filterName is not null)
+					{
+						// IFileDialog reads COMDLG_FILTERSPEC and its UTF-16 strings for the dialog's lifetime.
+						filterNamePtr = Marshal.StringToHGlobalUni(filterName);
+						patternPtr = Marshal.StringToHGlobalUni(pattern);
+						filterSpec = Marshal.AllocHGlobal(2 * nint.Size);
+						Marshal.WriteIntPtr(filterSpec, 0, filterNamePtr);
+						Marshal.WriteIntPtr(filterSpec, nint.Size, patternPtr);
+					}
+					RunDialog(dialog, ownerHwnd, title, options, filterSpec, tcs);
 				}
 				finally
 				{
@@ -83,27 +131,41 @@ internal sealed partial class WindowsFolderPicker(IComObjectFactory comObjects, 
 			{
 				tcs.TrySetException(e);
 			}
+			finally
+			{
+				if (filterSpec != 0)
+					Marshal.FreeHGlobal(filterSpec);
+				if (filterNamePtr != 0)
+					Marshal.FreeHGlobal(filterNamePtr);
+				if (patternPtr != 0)
+					Marshal.FreeHGlobal(patternPtr);
+			}
 		})
 		{
 			IsBackground = true,
-			Name = nameof(WindowsFolderPicker),
+			Name = nameof(WindowsStoragePicker),
 		};
 		thread.SetApartmentState(ApartmentState.STA);
 		thread.Start();
 		return tcs.Task;
 	}
 
-	private void RunDialog(IFileDialog dialog, nint ownerHwnd, string? title, TaskCompletionSource<string?> tcs)
+	private void RunDialog(IFileDialog dialog, nint ownerHwnd, string? title, uint options, nint filterSpec,
+		TaskCompletionSource<string?> tcs)
 	{
-		dialog.GetOptions(out var options);
-		dialog.SetOptions(options | FolderPickerOptions);
-		if (!string.IsNullOrEmpty(title))
-			dialog.SetTitle(title);
-
-		var events = new FolderPickerEvents(this, dialog, tcs);
-		var advised = dialog.Advise(events, out var cookie) >= 0;
+		uint cookie = 0;
+		var advised = false;
+		var events = new StoragePickerEvents(this, dialog, tcs);
 		try
 		{
+			dialog.GetOptions(out var existingOptions);
+			dialog.SetOptions(existingOptions | options);
+			if (!string.IsNullOrEmpty(title))
+				dialog.SetTitle(title);
+			if (filterSpec != 0)
+				dialog.SetFileTypes(1, filterSpec);
+
+			advised = dialog.Advise(events, out cookie) >= 0;
 			var hr = dialog.Show(ownerHwnd);
 			if (hr == SOk)
 			{
@@ -135,7 +197,7 @@ internal sealed partial class WindowsFolderPicker(IComObjectFactory comObjects, 
 		var item = comObjects.GetObjectForComInstance<IShellItem>(itemPtr);
 		try
 		{
-			// Only a file system path is a directory; FOS_FORCEFILESYSTEM keeps the user from picking anything else.
+			// Only a file system path is returned; FOS_FORCEFILESYSTEM keeps the user from picking anything else.
 			return TryGetFileSystemPath(item);
 		}
 		finally
@@ -244,8 +306,8 @@ internal sealed partial class WindowsFolderPicker(IComObjectFactory comObjects, 
 	}
 
 	[GeneratedComClass]
-	private sealed partial class FolderPickerEvents(
-		WindowsFolderPicker picker, IFileDialog dialog, TaskCompletionSource<string?> tcs) : IFileDialogEvents
+	private sealed partial class StoragePickerEvents(
+		WindowsStoragePicker picker, IFileDialog dialog, TaskCompletionSource<string?> tcs) : IFileDialogEvents
 	{
 		public int OnFileOk(nint pfd)
 		{
