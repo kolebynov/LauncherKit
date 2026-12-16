@@ -201,6 +201,100 @@ public sealed class AppTaskQueueTests
 	}
 
 	[Test]
+	public async Task CancelAppTask_SkippedTask_DoesNothingAndLeavesPrerequisitesAndDependentsQueued()
+	{
+		// Arrange
+		var executionOrder = new List<string>();
+		var removedTasks = new List<string>();
+		var optionalRemoved = new TaskCompletionSource();
+		var gate = new TaskCompletionSource();
+		var isDecided = false;
+		var select = new AppTask("select", new AppTaskDescription.Custom("select"), _ => [], [], null)
+		{
+			OnComplete = _ =>
+			{
+				isDecided = true;
+				executionOrder.Add("select");
+				return ValueTask.CompletedTask;
+			},
+		};
+		var blocker = new AppTask("blocker", new AppTaskDescription.Custom("blocker"), _ => [], [], null)
+		{
+			OnComplete = async _ =>
+			{
+				await gate.Task;
+				executionOrder.Add("blocker");
+			},
+		};
+		var voices = CreateTask("voices", executionOrder);
+		var optional = CreateTask("optional", executionOrder, [select, blocker, voices], () => isDecided);
+		var game = CreateTask("game", executionOrder, [optional]);
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		mocker.Use<Microsoft.Extensions.Logging.ILogger<AppTaskQueue>>(NullLogger<AppTaskQueue>.Instance);
+		mocker.Use(TimeProvider.System);
+		var microTasksFactory = mocker.GetMock<IMicroTasksFactory>().Object;
+		ServiceScopeFactoryStub.ScopeFactoryFor(mocker, microTasksFactory);
+		using var sut = mocker.CreateInstance<AppTaskQueue>();
+		using var subscription = SubscribeToRemovedTasks(sut, removedTasks, optionalRemoved);
+		var gameCompletion = sut.EnqueueAndWaitForCompletion(game, CancellationToken.None);
+		await TaskAssert.WithinTimeout(optionalRemoved.Task);
+
+		// Act
+		await sut.CancelAppTask("optional", CancellationToken.None);
+		gate.SetResult();
+		await TaskAssert.WithinTimeout(gameCompletion);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(removedTasks, Is.EqualTo(new[] { "optional" }));
+			Assert.That(executionOrder, Is.EqualTo(new[] { "select", "blocker", "voices", "game" }));
+		});
+	}
+
+	[Test]
+	public async Task CancelAppTask_CompletedTask_DoesNothingAndLeavesWaitingDependentsQueued()
+	{
+		// Arrange
+		var executionOrder = new List<string>();
+		var blockerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var prerequisite = CreateTask("prerequisite", executionOrder);
+		var blocker = new AppTask("blocker", new AppTaskDescription.Custom("blocker"), _ => [], [], null)
+		{
+			OnComplete = async _ =>
+			{
+				await gate.Task;
+				executionOrder.Add("blocker");
+			},
+		};
+		var dependent = CreateTask("dependent", executionOrder, [prerequisite, blocker]);
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		mocker.Use<Microsoft.Extensions.Logging.ILogger<AppTaskQueue>>(NullLogger<AppTaskQueue>.Instance);
+		mocker.Use(TimeProvider.System);
+		var microTasksFactory = mocker.GetMock<IMicroTasksFactory>().Object;
+		ServiceScopeFactoryStub.ScopeFactoryFor(mocker, microTasksFactory);
+		using var sut = mocker.CreateInstance<AppTaskQueue>();
+		using var subscription = sut.Events.Subscribe(evt =>
+		{
+			if (evt is AppTaskQueue.Event.TaskStarted(var task) && task.Id == "blocker")
+			{
+				blockerStarted.TrySetResult();
+			}
+		});
+
+		// Act
+		var dependentCompletion = sut.EnqueueAndWaitForCompletion(dependent, CancellationToken.None);
+		await TaskAssert.WithinTimeout(blockerStarted.Task);
+		await TaskAssert.WithinTimeout(sut.CancelAppTask("prerequisite", CancellationToken.None));
+		gate.SetResult();
+		await TaskAssert.WithinTimeout(dependentCompletion);
+
+		// Assert
+		Assert.That(executionOrder, Is.EqualTo(new[] { "prerequisite", "blocker", "dependent" }));
+	}
+
+	[Test]
 	public async Task TaskCount_TasksCompleteOrBecomeUnneeded_NotifiesVisibleTaskCountUntilQueueIsEmpty()
 	{
 		// Arrange

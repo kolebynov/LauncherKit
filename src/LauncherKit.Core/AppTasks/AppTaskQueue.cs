@@ -144,7 +144,13 @@ public sealed class AppTaskQueue : IAppTaskQueue
 			}
 		}
 
-		context.Remove(appTaskId);
+		// A task that already left the queue (finished or removed) must not remove its former dependents or
+		// dependencies: only an id still in the context can be cancelled.
+		if (!context.Remove(appTaskId))
+		{
+			return;
+		}
+
 		UpdateTaskCount(context);
 
 		if (_lastFailedTask != null && !context.Contains(_lastFailedTask))
@@ -509,10 +515,17 @@ public sealed class AppTaskQueue : IAppTaskQueue
 
 		/// <summary>
 		/// Removes the task, every queued task depending on it, and every queued dependency that was not enqueued on its
-		/// own and that no remaining task needs any more.
+		/// own and that no remaining task needs any more. A task that is neither processing nor queued (already finished
+		/// or removed) is left alone and this is a no-op; returns whether <paramref name="appTaskId"/> was in the context.
 		/// </summary>
-		public void Remove(string appTaskId)
+		public bool Remove(string appTaskId)
 		{
+			if (ProcessingAppTask?.QueuedTask.AppTask.Id != appTaskId &&
+			    !_queue.Any(x => x.AppTask.Id == appTaskId && !_skippedTasks.Contains(x.AppTask)))
+			{
+				return false;
+			}
+
 			var queuedTasks = _queue.ToList();
 			var tasksToCheck = new Queue<string>();
 			tasksToCheck.Enqueue(appTaskId);
@@ -563,6 +576,7 @@ public sealed class AppTaskQueue : IAppTaskQueue
 
 					return false;
 				}));
+			return true;
 		}
 
 		public void ResetProcessingAppTask()
