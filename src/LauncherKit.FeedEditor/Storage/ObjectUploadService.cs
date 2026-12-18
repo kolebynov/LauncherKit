@@ -54,7 +54,7 @@ internal sealed class ObjectUploadService(IOptions<R2Settings> settings, ILogger
 		ArgumentOutOfRangeException.ThrowIfNegative(length);
 		if (length > ObjectUpload.MaxLength)
 		{
-			throw new FeedStorageException("Файл слишком большой: R2 допускает не более 10 000 частей по 64 МиБ.");
+			throw new FeedStorageException("Файл слишком большой: R2 допускает не более 10 000 частей по 128 МиБ.");
 		}
 
 		contentType = string.IsNullOrEmpty(contentType) ? null : contentType;
