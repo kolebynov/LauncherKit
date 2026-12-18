@@ -74,7 +74,7 @@
 
 				<MudTabPanel Text="@($"Сборки ({Feed.Modpacks.Count})")">
 					<ListEditor TItem="ModpackModel" Items="Feed.Modpacks" Factories="ModpackFactories"
-								Title="@(modpack => $"Сборка {modpack.Version} — установщик {modpack.InitialVersion}, патчей: {modpack.Patches.Count}{(modpack.IsAvailableForSponsors ? " (спонсорам)" : string.Empty)}")">
+								Title="@(modpack => $"Сборка {modpack.Version} — порог обновления {modpack.InitialVersion}, патчей: {modpack.Patches.Count}{(modpack.IsAvailableForSponsors ? " (спонсорам)" : string.Empty)}")">
 						<ItemContent Context="modpack">
 							<ModpackEditor Modpack="modpack" />
 						</ItemContent>

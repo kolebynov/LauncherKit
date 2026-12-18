@@ -11,7 +11,7 @@ namespace LauncherKit.FeedEditor.Storage;
 public sealed record ObjectUpload(string Key, long Length, string? ContentType, string? UploadId, IReadOnlyList<UploadPart> Parts)
 {
 	// R2 requires equal-sized parts except for the last and allows at most 10,000 parts.
-	public const long PartSize = 64L * 1024 * 1024;
+	public const long PartSize = 128L * 1024 * 1024;
 	public const long MaxLength = 10_000 * PartSize;
 }
 

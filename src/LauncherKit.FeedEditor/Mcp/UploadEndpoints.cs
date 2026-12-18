@@ -10,7 +10,7 @@ namespace LauncherKit.FeedEditor.Mcp;
 internal static class UploadEndpoints
 {
 	// Bump whenever the embedded script changes: clients cache it by origin and version.
-	internal const string Version = "1.0.0";
+	internal const string Version = "1.1.0";
 	internal const string ScriptPath = $"/uploader/{Version}/feed-upload.py";
 	internal const string ApiPath = "/api/uploads";
 

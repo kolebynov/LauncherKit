@@ -11,13 +11,15 @@ import ssl
 import stat
 import sys
 import threading
+import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing, suppress
 from urllib.parse import urlsplit
 
 
 WORKERS = 4
-PART_LIMIT = 64 * 1024 * 1024
+MIB = 1024 * 1024
+PART_LIMIT = 128 * MIB
 
 
 class UploadError(Exception):
@@ -91,7 +93,8 @@ def transfer(post, source, size, plan):
     etags = [None] * count
     pending = {}
     stopped = threading.Event()
-    sent = finished = 0
+    sent = finished = uploaded = 0
+    started = time.monotonic()
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         try:
             while finished < count:
@@ -106,9 +109,14 @@ def transfer(post, source, size, plan):
                     sent += 1
                 done, _ = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
                 for future in done:
-                    etags[pending.pop(future)] = future.result()
+                    index = pending.pop(future)
+                    etags[index] = future.result()
                     finished += 1
-                    print(f'Uploaded {finished}/{count} parts', file=sys.stderr, flush=True)
+                    uploaded += min(length, size - index * length)
+                    elapsed = time.monotonic() - started
+                    speed = uploaded / elapsed / MIB if elapsed > 0 else 0.0
+                    print(f'Uploaded {finished}/{count} parts, {uploaded / MIB:.1f}/{size / MIB:.1f} MiB, {speed:.1f} MiB/s',
+                          file=sys.stderr, flush=True)
         finally:
             stopped.set()
     return etags, digest.hexdigest().upper()

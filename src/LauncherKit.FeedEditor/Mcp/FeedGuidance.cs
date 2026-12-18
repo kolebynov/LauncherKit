@@ -117,13 +117,21 @@ internal sealed class FeedGuidance
 		## Modpacks
 
 		Automatic update picks the offered modpack with the greatest archive `Version`, not the first array item.
-		`InitialVersion` is the lower boundary of its update line. Below that boundary the launcher installs the full
-		archive, then patches newer than the archive `Version`. Otherwise it applies patches newer than the installed
-		version. Both paths apply patches in ascending version order. Keep patches needed by older installations.
+		`InitialVersion` is the update threshold and lower boundary of that update line; for the first release of a
+		line it equals `Version`. Below that threshold the launcher installs the full archive, then patches newer than
+		the archive `Version`. At or above it, only patches newer than the installed version apply. Both paths apply
+		patches in ascending version order. `Version` is the full archive's version before patches, not the version
+		reached after them. Keep patches needed by older installations.
 
 		For example, with `InitialVersion` 2.0.0, archive `Version` 2.2.0 and patches 2.1.0, 2.2.0 and 2.3.0,
 		a full installation needs only patch 2.3.0 after the archive. An existing 2.0.0 installation needs all three.
 		Raising the archive version alone does not force a full reinstall.
+
+		To release stable 3.2.0 from a sponsor-only 3.2.0-beta.4 line in the same entry, keep `InitialVersion` as the
+		update threshold, set `Version` to 3.2.0, replace the full `DownloadInfo` with a new archive basename and its
+		matching SHA-256, and set `IsAvailableForSponsors` to false because stable releases cannot be sponsor-only.
+		Add a patch whose `Version` is 3.2.0, with its own download and SHA-256, so 3.2.0-beta.4 updates incrementally;
+		fresh installs use the stable full archive and skip that patch. Never overwrite an existing object.
 
 		A modpack patch extracts into **Skyrim**, deferring the modpack version file until after its `InstallSteps`.
 		Include the correct version file. A failed step can leave changed files but the old version, so make steps safe
@@ -175,8 +183,9 @@ internal sealed class FeedGuidance
 		- `S3Path` is also relative to the bucket root, not to the feed file or Skyrim. Use distinct filenames for
 		  distinct downloads. When published bytes change, use a new basename (the last path segment). The launcher
 		  caches completed downloads by basename, so changing only the directory or `Hash` can reuse the old bytes.
-		  Update `Hash` to the file's SHA-256 (64 hex digits, no whitespace), not an ETag. It is optional; omit it rather than provide
-		  a blank or invented value. Verify existing assets independently.
+		  Every download info (`DownloadInfo`) requires `Hash`: the file's actual SHA-256, exactly 64 hex digits with no
+		  whitespace. Never invent a hash, leave it blank or use an ETag; verify the existing asset independently.
+		  Non-download assets such as logos and Markdown paths are path-only and have no `Hash` or `Size` in the feed.
 
 		## Upload a local asset
 
@@ -192,11 +201,14 @@ internal sealed class FeedGuidance
 		   download. Run only if the editor is trusted to supply executable code.
 		3. Run `python -I "/absolute/cache/path/feed-upload.py" "/absolute/local/file" --server "<uploadUrl>"`
 		   with a process argument list, not a shell. Pipe `ticket` plus newline privately to stdin. Never put
-		   it in arguments, files, logs or chat. Never supply Basic credentials to the script.
-		4. On exit 0, check stdout's `S3Path`, uppercase SHA-256 `Hash` and byte `Size`. Only `S3Path` and
-		   `Hash` go into download info; use only the path for other assets. Uploading does not patch the feed.
-		   Preview and save separately. On failure check the destination before preparing another ticket;
-		   interrupted uploads may already have created the object.
+		   it in arguments, files, logs or chat. Never supply Basic credentials to the script. Stream stderr
+		   live to the user separately from stdout: after each part it reports done/total parts, uploaded/total
+		   MiB and average MiB/s for progress, and it also carries errors. Leave stdout unparsed until exit 0.
+		4. Only on exit 0, parse stdout as JSON and check its `S3Path`, uppercase SHA-256 `Hash` and byte `Size`.
+		   Every download info requires `S3Path` and `Hash`; use only `S3Path` for non-download assets. Never put
+		   `Size` in the feed. Uploading does not patch the feed. Preview and save separately. On failure check
+		   the destination before preparing another ticket; interrupted uploads may already have created the
+		   object.
 
 		## Who sees a modpack prerelease?
 

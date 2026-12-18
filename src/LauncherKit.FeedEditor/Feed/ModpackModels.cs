@@ -5,10 +5,10 @@ namespace LauncherKit.FeedEditor.Feed;
 
 public sealed class ModpackModel : FeedEntity
 {
-	[Description("NuGet update threshold. Installations below InitialVersion need the full archive; those at or above it use newer patches only.")]
+	[Description("NuGet update threshold and lower boundary of this update line. Installations below it need the full archive; those at or above it use newer patches only. For a new line it equals Version.")]
 	public string InitialVersion { get; set; } = string.Empty;
 
-	[Description("NuGet version contained in the full modpack archive before patches. Prerelease versions are access-controlled.")]
+	[Description("NuGet version of the full modpack archive before patches. Declares the release version and prerelease access, not the version after patches.")]
 	public string Version { get; set; } = string.Empty;
 
 	[Description("Full modpack archive for initial installs and major updates.")]
@@ -22,7 +22,7 @@ public sealed class ModpackModel : FeedEntity
 	/// A beta version hidden behind beta codes that sponsors (<see cref="FeedModel.SponsorRoleIds"/>) get without a
 	/// code.
 	/// </summary>
-	[Description("Grant SponsorRoleIds access without a beta code. Only valid for prereleases with sponsor roles configured.")]
+	[Description("Grant SponsorRoleIds access without a beta code. Only valid for prereleases with sponsor roles configured; clear it when Version becomes stable.")]
 	public bool IsAvailableForSponsors { get; set; }
 }
 

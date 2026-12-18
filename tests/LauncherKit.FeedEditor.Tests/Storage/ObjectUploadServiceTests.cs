@@ -92,7 +92,7 @@ public sealed class ObjectUploadServiceTests
 	}
 
 	[TestCase(0L, "0")]
-	[TestCase(Size, "67108864")]
+	[TestCase(Size, "134217728")]
 	public async Task SignAsync_CreateOnlyPut_SdkSignsConditionLengthAndContentType(long length, string expectedLength)
 	{
 		// Arrange: exercise the SDK's actual offline SigV4 signer; inspecting the input request cannot prove a header is signed.

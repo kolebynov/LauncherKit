@@ -2,13 +2,21 @@
 	<MudGrid Spacing="2">
 		<MudItem xs="12" sm="6">
 			<MudTextField @bind-Value="Modpack.InitialVersion" Label="Начальная версия" Required="true" Validation="@FeedRules.Version"
-						  HelperText="Версия полного архива установщика" Variant="Variant.Outlined" Margin="Margin.Dense" />
+						  HelperText="Порог обновления: установки ниже этой версии получают полный архив, начиная с неё — только новые патчи"
+						  Variant="Variant.Outlined" Margin="Margin.Dense" />
 		</MudItem>
 		<MudItem xs="12" sm="6">
 			<MudTextField @bind-Value="Modpack.Version" Label="Версия" Required="true" Validation="@FeedRules.Version"
-						  HelperText="Версия, под которой публикуется релиз" Variant="Variant.Outlined" Margin="Margin.Dense" />
+						  HelperText="Версия полного архива до применения патчей"
+						  Variant="Variant.Outlined" Margin="Margin.Dense" />
 		</MudItem>
 	</MudGrid>
+	<MudText Typo="Typo.body2" Class="mud-text-secondary mt-n2">
+		Для первой версии линии «Начальная версия» и «Версия» совпадают, например 3.2.0-beta.4. Чтобы выпустить стабильную
+		3.2.0 в той же записи, оставьте «Начальную версию» прежней, укажите в «Версии» 3.2.0, замените полный установщик
+		файлом с новым именем и его SHA-256, снимите флаг «Доступна спонсорам» и добавьте патч 3.2.0 для установленных
+		бета-версий.
+	</MudText>
 	<DownloadInfoEditor DownloadInfo="Modpack.DownloadInfo" Label="Установщик" />
 	<MudSwitch @bind-Value="Modpack.IsAvailableForSponsors" Label="Доступна спонсорам" Color="Color.Primary" />
 	<MudText Typo="Typo.body2" Class="mud-text-secondary mt-n2">
