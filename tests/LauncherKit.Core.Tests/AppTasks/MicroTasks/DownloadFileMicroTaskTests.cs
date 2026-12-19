@@ -8,6 +8,7 @@ using LauncherKit.Core.Feed;
 using LauncherKit.Core.FileSources;
 using LauncherKit.Core.FileStorage;
 using LauncherKit.Core.Models;
+using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
 using LauncherKit.Core.Utils;
 using LauncherKit.Core.Tests.FileStorage;
@@ -348,9 +349,10 @@ public sealed class DownloadFileMicroTaskTests
 	{
 		public static readonly Uri BaseUri = new("https://feed.test/");
 
-		public Task<T> Execute<T>(
-			string endpointKey, Func<Uri, CancellationToken, Task<T>> operation, CancellationToken cancellationToken) =>
-			operation(BaseUri, cancellationToken);
+		public async Task<DownloadServerResult<T>> Execute<T>(
+			string endpointKey, Func<Uri, CancellationToken, Task<T>> operation, DownloadServer? firstServer,
+			CancellationToken cancellationToken) =>
+			new(await operation(BaseUri, cancellationToken), DownloadServer.Main);
 	}
 
 	private static OpenedFile GetOpened(IFileStorageService.GetOrCreateResult result) =>

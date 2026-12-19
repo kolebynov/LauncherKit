@@ -401,8 +401,10 @@ public sealed class FeedProviderTests
 		var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		mocker.GetMock<IDownloadServerFallback>()
 			.Setup(x => x.Execute(
-				It.IsAny<string>(), It.IsAny<Func<Uri, CancellationToken, Task<FeedData>>>(), It.IsAny<CancellationToken>()))
-			.Returns(async (string _, Func<Uri, CancellationToken, Task<FeedData>> _, CancellationToken ct) =>
+				It.IsAny<string>(), It.IsAny<Func<Uri, CancellationToken, Task<FeedData>>>(), It.IsAny<DownloadServer?>(),
+				It.IsAny<CancellationToken>()))
+			.Returns(async (string _, Func<Uri, CancellationToken, Task<FeedData>> _, DownloadServer? _,
+				CancellationToken ct) =>
 			{
 				requestStarted.SetResult();
 				await Task.Delay(Timeout.InfiniteTimeSpan, ct);

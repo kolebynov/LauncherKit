@@ -139,16 +139,17 @@ internal sealed class DownloadFileMicroTask : IAppMicroTask
 	/// <remarks>
 	/// Feed files are served by both the main and the proxy server; a plain URL has nowhere to fall back to.
 	/// </remarks>
-	private Task<DownloadResult> Download(ISubject<MicroTaskStep> stepSubject, DownloadProgress downloadProgress,
+	private async Task<DownloadResult> Download(ISubject<MicroTaskStep> stepSubject, DownloadProgress downloadProgress,
 		CancellationToken cancellationToken) =>
 		_downloadFileSource switch
 		{
-			DownloadInfo downloadInfo => _downloadServerFallback.Execute(
+			DownloadInfo downloadInfo => (await _downloadServerFallback.Execute(
 				UrlKeys.Feed,
 				(feedBaseUri, ct) => Download(
 					_feedFileSourceFactory.Create(downloadInfo, feedBaseUri), stepSubject, downloadProgress, ct),
-				cancellationToken),
-			DownloadFileSource.Http http => Download(
+				null,
+				cancellationToken)).Result,
+			DownloadFileSource.Http http => await Download(
 				_httpFileSourceFactory.Create(http.Uri, null), stepSubject, downloadProgress, cancellationToken),
 		};
 
