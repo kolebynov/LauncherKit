@@ -16,9 +16,9 @@
 		</MudSelect>
 		<MudSelect T="ModComponentDefaultChoice" Value="Component.DefaultChoice" ValueChanged="SetDefaultChoice"
 				   Label="Выбор по умолчанию" Required="true" Variant="Variant.Outlined" Margin="Margin.Dense">
-			<MudSelectItem Value="@NothingChoice">Ничего</MudSelectItem>
-			<MudSelectItem Value="@InstallChoice">Установить</MudSelectItem>
-			<MudSelectItem Value="@NotInstallChoice">Не устанавливать</MudSelectItem>
+			<MudSelectItem T="ModComponentDefaultChoice" Value="ModComponentDefaultChoice.Nothing.Instance">Ничего</MudSelectItem>
+			<MudSelectItem T="ModComponentDefaultChoice" Value="ModComponentDefaultChoice.Install.Instance">Установить</MudSelectItem>
+			<MudSelectItem T="ModComponentDefaultChoice" Value="ModComponentDefaultChoice.NotInstall.Instance">Не устанавливать</MudSelectItem>
 		</MudSelect>
 	}
 	else
@@ -48,9 +48,6 @@
 
 @code {
 	private static readonly IReadOnlyList<ListItemFactory<ModChoiceOptionModel>> OptionFactories = [new("мод", () => new ModChoiceOptionModel())];
-	private static readonly ModComponentDefaultChoice NothingChoice = new ModComponentDefaultChoice.Nothing();
-	private static readonly ModComponentDefaultChoice InstallChoice = new ModComponentDefaultChoice.Install();
-	private static readonly ModComponentDefaultChoice NotInstallChoice = new ModComponentDefaultChoice.NotInstall();
 
 	[Parameter, EditorRequired] public required InstallComponentModel Component { get; set; }
 
@@ -70,7 +67,7 @@
 		else
 		{
 			Component.Options.Clear();
-			Component.DefaultChoice ??= NothingChoice;
+			Component.DefaultChoice ??= ModComponentDefaultChoice.Nothing.Instance;
 		}
 	}
 

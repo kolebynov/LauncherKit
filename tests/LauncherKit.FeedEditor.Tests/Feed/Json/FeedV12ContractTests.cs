@@ -4,6 +4,7 @@ using LauncherKit.Core;
 using LauncherKit.Core.Feed.Mods;
 using LauncherKit.FeedEditor.Feed;
 using LauncherKit.FeedEditor.Feed.Json;
+using LauncherKit.Infrastructure;
 using NuGet.Versioning;
 
 namespace LauncherKit.FeedEditor.Tests.Feed.Json;
@@ -103,9 +104,9 @@ public sealed class FeedV12ContractTests
 
 	private static IEnumerable<TestCaseData> DefaultChoiceCases()
 	{
-		yield return new TestCaseData(new ModComponentDefaultChoice.Nothing(), typeof(LauncherKit.Core.Feed.ModComponentDefaultChoice.Nothing), "Nothing");
-		yield return new TestCaseData(new ModComponentDefaultChoice.Install(), typeof(LauncherKit.Core.Feed.ModComponentDefaultChoice.Install), "Install");
-		yield return new TestCaseData(new ModComponentDefaultChoice.NotInstall(), typeof(LauncherKit.Core.Feed.ModComponentDefaultChoice.NotInstall), "NotInstall");
+		yield return new TestCaseData(ModComponentDefaultChoice.Nothing.Instance, typeof(LauncherKit.Core.Feed.ModComponentDefaultChoice.Nothing), "Nothing");
+		yield return new TestCaseData(ModComponentDefaultChoice.Install.Instance, typeof(LauncherKit.Core.Feed.ModComponentDefaultChoice.Install), "Install");
+		yield return new TestCaseData(ModComponentDefaultChoice.NotInstall.Instance, typeof(LauncherKit.Core.Feed.ModComponentDefaultChoice.NotInstall), "NotInstall");
 	}
 
 	[Test]

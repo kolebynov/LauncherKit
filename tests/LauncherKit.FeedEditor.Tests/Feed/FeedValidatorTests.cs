@@ -1,5 +1,6 @@
 using LauncherKit.FeedEditor.Feed;
 using LauncherKit.FeedEditor.Feed.Json;
+using LauncherKit.Infrastructure;
 
 namespace LauncherKit.FeedEditor.Tests.Feed;
 
@@ -489,7 +490,7 @@ public sealed class FeedValidatorTests
 			Id = "full-graph-pack",
 			Kind = kind,
 			ModName = kind == InstallComponentKind.Mod ? "MD's Graphics Full" : null,
-			DefaultChoice = kind == InstallComponentKind.Mod ? new ModComponentDefaultChoice.Nothing() : null,
+			DefaultChoice = kind == InstallComponentKind.Mod ? ModComponentDefaultChoice.Nothing.Instance : null,
 			Options = kind == InstallComponentKind.ModChoice ? [new ModChoiceOptionModel { ModName = "MD's Graphics Full" }] : [],
 			Title = new() { ["ru"] = "Полный графпак" },
 			Description = new() { ["ru"] = "Установить полный графпак." },
@@ -532,7 +533,7 @@ public sealed class FeedValidatorTests
 	{
 		// Arrange
 		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
-		feed.InstallComponents[0].DefaultChoice = new ModComponentDefaultChoice.Nothing();
+		feed.InstallComponents[0].DefaultChoice = ModComponentDefaultChoice.Nothing.Instance;
 
 		// Act
 		var result = FeedValidator.Validate(feed);
@@ -560,9 +561,9 @@ public sealed class FeedValidatorTests
 
 	private static IEnumerable<ModComponentDefaultChoice> ModDefaultChoices() =>
 	[
-		new ModComponentDefaultChoice.Nothing(),
-		new ModComponentDefaultChoice.Install(),
-		new ModComponentDefaultChoice.NotInstall(),
+		ModComponentDefaultChoice.Nothing.Instance,
+		ModComponentDefaultChoice.Install.Instance,
+		ModComponentDefaultChoice.NotInstall.Instance,
 	];
 
 	[Test]
