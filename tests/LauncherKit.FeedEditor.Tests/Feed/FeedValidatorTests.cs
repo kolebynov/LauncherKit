@@ -489,6 +489,7 @@ public sealed class FeedValidatorTests
 			Id = "full-graph-pack",
 			Kind = kind,
 			ModName = kind == InstallComponentKind.Mod ? "MD's Graphics Full" : null,
+			DefaultChoice = kind == InstallComponentKind.Mod ? new ModComponentDefaultChoice.Nothing() : null,
 			Options = kind == InstallComponentKind.ModChoice ? [new ModChoiceOptionModel { ModName = "MD's Graphics Full" }] : [],
 			Title = new() { ["ru"] = "Полный графпак" },
 			Description = new() { ["ru"] = "Установить полный графпак." },
@@ -508,6 +509,61 @@ public sealed class FeedValidatorTests
 				+ "Из категории можно установить только один мод."),
 		}));
 	}
+
+	[Test]
+	public void Validate_ModComponentWithoutDefaultChoice_ReportsError()
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		feed.InstallComponents[1].DefaultChoice = null;
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.That(result, Is.EqualTo(new[]
+		{
+			new FeedValidationError("Компонент wisp-shelter › Выбор по умолчанию", "Выберите вариант по умолчанию."),
+		}));
+	}
+
+	[Test]
+	public void Validate_ModChoiceComponentWithDefaultChoice_ReportsError()
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		feed.InstallComponents[0].DefaultChoice = new ModComponentDefaultChoice.Nothing();
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.That(result, Is.EqualTo(new[]
+		{
+			new FeedValidationError("Компонент graph-pack", "Выбор мода не должен задавать выбор по умолчанию."),
+		}));
+	}
+
+	[TestCaseSource(nameof(ModDefaultChoices))]
+	public void Validate_ModComponentWithDefaultChoice_ReportsNothing(ModComponentDefaultChoice defaultChoice)
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		feed.InstallComponents[1].DefaultChoice = defaultChoice;
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.That(result, Is.Empty);
+	}
+
+	private static IEnumerable<ModComponentDefaultChoice> ModDefaultChoices() =>
+	[
+		new ModComponentDefaultChoice.Nothing(),
+		new ModComponentDefaultChoice.Install(),
+		new ModComponentDefaultChoice.NotInstall(),
+	];
 
 	[Test]
 	public void Validate_ModsOfDifferentCategoriesWithSameName_ReportsDuplicate()

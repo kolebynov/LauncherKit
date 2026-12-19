@@ -10,6 +10,7 @@ using LauncherKit.Core.Models;
 using LauncherKit.Core.Services;
 using LauncherKit.Core.Tests.TestSupport;
 using LauncherKit.Core.Utils;
+using LauncherKit.Infrastructure;
 
 namespace LauncherKit.Core.Tests.AppTasks.MicroTasks;
 
@@ -76,6 +77,7 @@ public sealed class SelectModpackComponentsMicroTaskTests
 		Id = id,
 		Kind = kind,
 		ModName = kind == InstallComponentKind.Mod ? "Voices" : null,
+		DefaultChoice = kind == InstallComponentKind.Mod ? ModComponentDefaultChoice.Nothing.Instance : null,
 		Title = new LocalizedText { ["ru"] = title },
 		Description = new LocalizedText { ["ru"] = $"Описание: {title}" },
 		SupportedModpackVersion = VersionRange.All,

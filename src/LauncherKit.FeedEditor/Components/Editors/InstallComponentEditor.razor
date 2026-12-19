@@ -14,6 +14,12 @@
 				<MudSelectItem Value="@mod.Name">@mod.Name</MudSelectItem>
 			}
 		</MudSelect>
+		<MudSelect T="ModComponentDefaultChoice" Value="Component.DefaultChoice" ValueChanged="SetDefaultChoice"
+				   Label="Выбор по умолчанию" Required="true" Variant="Variant.Outlined" Margin="Margin.Dense">
+			<MudSelectItem Value="@NothingChoice">Ничего</MudSelectItem>
+			<MudSelectItem Value="@InstallChoice">Установить</MudSelectItem>
+			<MudSelectItem Value="@NotInstallChoice">Не устанавливать</MudSelectItem>
+		</MudSelect>
 	}
 	else
 	{
@@ -42,17 +48,30 @@
 
 @code {
 	private static readonly IReadOnlyList<ListItemFactory<ModChoiceOptionModel>> OptionFactories = [new("мод", () => new ModChoiceOptionModel())];
+	private static readonly ModComponentDefaultChoice NothingChoice = new ModComponentDefaultChoice.Nothing();
+	private static readonly ModComponentDefaultChoice InstallChoice = new ModComponentDefaultChoice.Install();
+	private static readonly ModComponentDefaultChoice NotInstallChoice = new ModComponentDefaultChoice.NotInstall();
 
 	[Parameter, EditorRequired] public required InstallComponentModel Component { get; set; }
 
 	private static string OptionTitle(ModChoiceOptionModel option) =>
 		$"{option.ModName}{(option.IsDefault ? " (по умолчанию)" : string.Empty)}";
 
+	private void SetDefaultChoice(ModComponentDefaultChoice? choice) => Component.DefaultChoice = choice;
+
 	private void ChangeKind(InstallComponentKind kind)
 	{
 		Component.Kind = kind;
-		if (kind == InstallComponentKind.ModChoice) Component.ModName = null;
-		else Component.Options.Clear();
+		if (kind == InstallComponentKind.ModChoice)
+		{
+			Component.ModName = null;
+			Component.DefaultChoice = null;
+		}
+		else
+		{
+			Component.Options.Clear();
+			Component.DefaultChoice ??= NothingChoice;
+		}
 	}
 
 	/// <summary>Selecting a default clears the previous one: a component has at most one.</summary>

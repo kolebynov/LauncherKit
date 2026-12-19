@@ -64,9 +64,24 @@ public static class FeedValidator
 
 			switch (component.Kind)
 			{
-				case InstallComponentKind.Mod when component.ModName == null || !modNames.Contains(component.ModName):
-					throw new InvalidDataException($"Component '{component.Id}' must reference an existing mod.");
+				case InstallComponentKind.Mod:
+					if (component.ModName == null || !modNames.Contains(component.ModName))
+					{
+						throw new InvalidDataException($"Component '{component.Id}' must reference an existing mod.");
+					}
+
+					if (component.DefaultChoice == null)
+					{
+						throw new InvalidDataException($"Component '{component.Id}' must specify DefaultChoice.");
+					}
+
+					break;
 				case InstallComponentKind.ModChoice:
+					if (component.DefaultChoice != null)
+					{
+						throw new InvalidDataException($"Component '{component.Id}' must not specify DefaultChoice.");
+					}
+
 					ValidateModChoice(component, modNames);
 					break;
 			}

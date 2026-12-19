@@ -21,6 +21,12 @@ public sealed class InstallComponent
 	/// <summary>The mod of a <see cref="InstallComponentKind.Mod"/> component.</summary>
 	public string? ModName { get; init; }
 
+	/// <summary>
+	/// Which choice is preselected by default for a <see cref="InstallComponentKind.Mod"/> component;
+	/// <see langword="null"/> for <see cref="InstallComponentKind.ModChoice"/>.
+	/// </summary>
+	public ModComponentDefaultChoice? DefaultChoice { get; init; }
+
 	/// <summary>The mods offered by a <see cref="InstallComponentKind.ModChoice"/> component, in display order.</summary>
 	public IReadOnlyList<ModChoiceOption>? Options { get; init; }
 
@@ -28,6 +34,23 @@ public sealed class InstallComponent
 	public required LocalizedText Description { get; init; }
 	public required VersionRange SupportedModpackVersion { get; init; }
 	public int Order { get; init; }
+}
+
+/// <summary>
+/// Which option of a <see cref="InstallComponentKind.Mod"/> component is preselected when offering modpack components.
+/// Written as <c>{"$type":"Nothing"}</c>, <c>{"$type":"Install"}</c>, or <c>{"$type":"NotInstall"}</c>.
+/// </summary>
+[JsonPolymorphic(InferClosedTypePolymorphism = true)]
+public closed record ModComponentDefaultChoice
+{
+	/// <summary>Neither option is preselected; the user must choose before continuing.</summary>
+	public sealed record Nothing : ModComponentDefaultChoice;
+
+	/// <summary>The option to install the mod is preselected (when available).</summary>
+	public sealed record Install : ModComponentDefaultChoice;
+
+	/// <summary>The option not to install the mod is preselected.</summary>
+	public sealed record NotInstall : ModComponentDefaultChoice;
 }
 
 /// <summary>A mod offered by a <see cref="InstallComponentKind.ModChoice"/> component.</summary>

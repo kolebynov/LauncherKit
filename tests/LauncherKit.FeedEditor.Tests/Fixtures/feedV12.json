@@ -866,6 +866,9 @@
       "Id": "wisp-shelter",
       "Kind": "Mod",
       "ModName": "WispShelter",
+      "DefaultChoice": {
+        "$type": "Nothing"
+      },
       "Title": {
         "ru": "Убежище Виспа",
         "en": "Wisp shelter"

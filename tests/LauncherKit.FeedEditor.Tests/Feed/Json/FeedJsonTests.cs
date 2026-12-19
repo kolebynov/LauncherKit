@@ -489,6 +489,21 @@ public sealed class FeedJsonTests
 		Assert.That(() => FeedJson.Deserialize(json), Throws.InstanceOf<JsonException>());
 	}
 
+	[TestCase("""{"$type":"Unknown"}""", TestName = "Deserialize_ModComponentDefaultChoiceWithUnknownType_ThrowsJsonException")]
+	[TestCase("""{}""", TestName = "Deserialize_ModComponentDefaultChoiceWithoutType_ThrowsJsonException")]
+	[TestCase("""{"Extra":1,"$type":"Nothing"}""", TestName = "Deserialize_ModComponentDefaultChoiceWithTypeNotFirst_ThrowsJsonException")]
+	[TestCase("\"Nothing\"", TestName = "Deserialize_ModComponentDefaultChoiceAsString_ThrowsJsonException")]
+	public void Deserialize_InvalidModComponentDefaultChoice_ThrowsJsonException(string defaultChoice)
+	{
+		// Arrange
+		var json = $$"""
+			{ "InstallComponents": [{ "Id": "c", "Kind": "Mod", "ModName": "Mod", "DefaultChoice": {{defaultChoice}} }] }
+			""";
+
+		// Act & Assert
+		Assert.That(() => FeedJson.Deserialize(json), Throws.InstanceOf<JsonException>());
+	}
+
 	[Test]
 	public void Serialize_NullLocalizedOptionalTextAndBlankOptionalHash_OmitsProperties()
 	{

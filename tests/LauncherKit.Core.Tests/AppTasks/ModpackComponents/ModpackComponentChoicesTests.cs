@@ -198,6 +198,7 @@ public sealed class ModpackComponentChoicesTests
 			Id = "CustomTextures",
 			Kind = InstallComponentKind.Mod,
 			ModName = "Custom Textures",
+			DefaultChoice = ModComponentDefaultChoice.Nothing.Instance,
 			Title = new LocalizedText { ["ru"] = "Текстуры", ["en"] = "Textures" },
 			Description = new LocalizedText { ["ru"] = "Установить текстуры?", ["en"] = "Install textures?" },
 			SupportedModpackVersion = VersionRange.All,
@@ -216,6 +217,96 @@ public sealed class ModpackComponentChoicesTests
 		});
 	}
 
+	[Test]
+	public void Steps_ModWithNothingDefaultChoice_SelectsNeitherOption()
+	{
+		// Arrange
+		var definition = Definition("EnglishVoices", InstallComponentKind.Mod, "Английская озвучка", 0,
+			ModComponentDefaultChoice.Nothing.Instance);
+		var offer = new ModpackComponentsOffer(
+			[new ModpackComponentOffer(definition, [CreateEnglishVoices([new DownloadInfo { S3Path = "voices.7z" }])])],
+			new ModpackComponentsSelection());
+
+		// Act
+		var sut = new ModpackComponentChoices(offer, _ => 0);
+
+		// Assert
+		Assert.That(sut.Steps.Single().Options.Select(x => x.IsSelectedByDefault), Is.EqualTo(new[] { false, false }));
+	}
+
+	[Test]
+	public void Steps_ModWithInstallDefaultChoice_SelectsInstallOption()
+	{
+		// Arrange
+		var definition = Definition("EnglishVoices", InstallComponentKind.Mod, "Английская озвучка", 0,
+			ModComponentDefaultChoice.Install.Instance);
+		var offer = new ModpackComponentsOffer(
+			[new ModpackComponentOffer(definition, [CreateEnglishVoices([new DownloadInfo { S3Path = "voices.7z" }])])],
+			new ModpackComponentsSelection());
+
+		// Act
+		var sut = new ModpackComponentChoices(offer, _ => 0);
+
+		// Assert
+		Assert.That(sut.Steps.Single().Options.Select(x => x.IsSelectedByDefault), Is.EqualTo(new[] { true, false }));
+	}
+
+	[Test]
+	public void Steps_ModWithInstallDefaultChoiceAndUnavailableTask_SelectsNeitherOption()
+	{
+		// Arrange
+		var definition = Definition("EnglishVoices", InstallComponentKind.Mod, "Английская озвучка", 0,
+			ModComponentDefaultChoice.Install.Instance);
+		var offer = new ModpackComponentsOffer(
+			[new ModpackComponentOffer(definition, [new ModComponentOption("Английская озвучка", null, null, [])])],
+			new ModpackComponentsSelection());
+
+		// Act
+		var sut = new ModpackComponentChoices(offer, _ => 0);
+
+		// Assert
+		Assert.That(sut.Steps.Single().Options.Select(x => x.IsSelectedByDefault), Is.EqualTo(new[] { false, false }));
+	}
+
+	[Test]
+	public void Steps_ModWithNotInstallDefaultChoice_SelectsNoneOption()
+	{
+		// Arrange
+		var definition = Definition("EnglishVoices", InstallComponentKind.Mod, "Английская озвучка", 0,
+			ModComponentDefaultChoice.NotInstall.Instance);
+		var offer = new ModpackComponentsOffer(
+			[new ModpackComponentOffer(definition, [CreateEnglishVoices([new DownloadInfo { S3Path = "voices.7z" }])])],
+			new ModpackComponentsSelection());
+
+		// Act
+		var sut = new ModpackComponentChoices(offer, _ => 0);
+
+		// Assert
+		Assert.That(sut.Steps.Single().Options.Select(x => x.IsSelectedByDefault), Is.EqualTo(new[] { false, true }));
+	}
+
+	[Test]
+	public void Constructor_ModWithoutDefaultChoice_ThrowsInvalidOperationException()
+	{
+		// Arrange
+		var definition = new InstallComponent
+		{
+			Id = "EnglishVoices",
+			Kind = InstallComponentKind.Mod,
+			ModName = "Voices",
+			DefaultChoice = null,
+			Title = new LocalizedText { ["ru"] = "Английская озвучка" },
+			Description = new LocalizedText { ["ru"] = "Описание" },
+			SupportedModpackVersion = VersionRange.All,
+		};
+		var offer = new ModpackComponentsOffer(
+			[new ModpackComponentOffer(definition, [CreateEnglishVoices([])])],
+			new ModpackComponentsSelection());
+
+		// Act & Assert
+		Assert.That(() => new ModpackComponentChoices(offer, _ => 0), Throws.InvalidOperationException);
+	}
+
 	private static AppTask CreateAppTask(string id) => new(id, new AppTaskDescription.InstallMod(id), _ => [], [], null);
 
 	private static ModComponentOption CreateEnglishVoices(IReadOnlyList<DownloadInfo> downloads) =>
@@ -231,16 +322,20 @@ public sealed class ModpackComponentChoicesTests
 		}
 		if (voices != null)
 		{
-			components.Add(new ModpackComponentOffer(Definition("EnglishVoices", InstallComponentKind.Mod, "Английская озвучка", 0), [voices]));
+			components.Add(new ModpackComponentOffer(
+				Definition("EnglishVoices", InstallComponentKind.Mod, "Английская озвучка", 0, ModComponentDefaultChoice.NotInstall.Instance),
+				[voices]));
 		}
 		return new ModpackComponentsOffer(components, selection);
 	}
 
-	private static InstallComponent Definition(string id, InstallComponentKind kind, string title, int order) => new()
+	private static InstallComponent Definition(string id, InstallComponentKind kind, string title, int order,
+		ModComponentDefaultChoice? defaultChoice = null) => new()
 	{
 		Id = id,
 		Kind = kind,
 		ModName = kind == InstallComponentKind.Mod ? "Voices" : null,
+		DefaultChoice = defaultChoice,
 		Title = new LocalizedText { ["ru"] = title },
 		Description = new LocalizedText { ["ru"] = $"Описание: {title}" },
 		SupportedModpackVersion = VersionRange.All,

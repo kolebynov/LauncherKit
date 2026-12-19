@@ -117,12 +117,32 @@ public sealed class FeedSchemaTests
 	[TestCase("/Mods/0/Items/0/Placement/$type", "UnderSeparator,NextToMod")]
 	[TestCase("/Mods/0/Items/0/Placement/Side", "Above,Below")]
 	[TestCase("/InstallComponents/0/Kind", "ModChoice,Mod")]
+	[TestCase("/InstallComponents/0/DefaultChoice/$type", "Nothing,Install,NotInstall")]
 	[TestCase("/Mods/0/Items/0/InstallSteps/0/Condition/Operator", "Equal,NotEqual")]
 	public void Get_ClosedValues_ReturnsWireNames(string path, string names)
 	{
 		var values = FeedSchema.Get(path)["enum"]!.AsArray();
 
 		Assert.That(values.Select(value => value!.GetValue<string>()), Is.EquivalentTo(names.Split(',')));
+	}
+
+	[Test]
+	public void Get_ComponentDefaultChoice_ReturnsOneOfVariantsWithClosedObjects()
+	{
+		var schema = FeedSchema.Get("/InstallComponents/-/DefaultChoice");
+		var variants = schema["oneOf"]!.AsArray()
+			.ToDictionary(variant => variant!["properties"]!["$type"]!["const"]!.GetValue<string>());
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(variants.Keys, Is.EquivalentTo(new[] { "Nothing", "Install", "NotInstall" }));
+			Assert.That(schema["description"]!.GetValue<string>(), Does.Contain("Mod").And.Contain("ModChoice"));
+			foreach (var variant in variants.Values)
+			{
+				Assert.That(variant!["required"]!.AsArray().Select(field => field!.GetValue<string>()), Is.EquivalentTo(new[] { "$type" }));
+				Assert.That(variant["additionalProperties"]!.GetValue<bool>(), Is.False);
+			}
+		});
 	}
 
 	[TestCase("/mods")]
@@ -174,5 +194,17 @@ public sealed class FeedSchemaTests
 		});
 
 		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains("Actions"));
+	}
+
+	[TestCase("""{"$type":"Unknown"}""")]
+	[TestCase("""{"$type":"Nothing","Extra":1}""")]
+	[TestCase("null")]
+	[TestCase("\"Nothing\"")]
+	public void Validate_InvalidComponentDefaultChoice_RejectsAtDefaultChoicePath(string defaultChoice)
+	{
+		var feed = JsonNode.Parse(FeedFixtures.StoredFeedJson())!;
+		feed["InstallComponents"]![1]!["DefaultChoice"] = JsonNode.Parse(defaultChoice);
+
+		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains("DefaultChoice"));
 	}
 }

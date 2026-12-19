@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 using LauncherKit.FeedEditor.Feed.Json;
 
 namespace LauncherKit.FeedEditor.Feed;
@@ -12,6 +13,20 @@ public enum InstallComponentKind
 	Mod,
 }
 
+/// <summary>
+/// Which option of a <see cref="InstallComponentKind.Mod"/> component is preselected when offering modpack components.
+/// Written as <c>{"$type":"Nothing"}</c>, <c>{"$type":"Install"}</c>, or <c>{"$type":"NotInstall"}</c>.
+/// </summary>
+[JsonPolymorphic(InferClosedTypePolymorphism = true)]
+public closed record ModComponentDefaultChoice
+{
+	public sealed record Nothing : ModComponentDefaultChoice;
+
+	public sealed record Install : ModComponentDefaultChoice;
+
+	public sealed record NotInstall : ModComponentDefaultChoice;
+}
+
 public sealed class InstallComponentModel : FeedEntity
 {
 	[Description("Stable unique component ID linking the selection to its install task.")]
@@ -20,6 +35,8 @@ public sealed class InstallComponentModel : FeedEntity
 	public InstallComponentKind Kind { get; set; }
 	[Description("For Mod, the existing feed mod Name to offer, not its display name.")]
 	public string? ModName { get; set; }
+	[Description("For Mod, default choice preselected when offering the component (Nothing, Install, or NotInstall). Required for Mod and omitted for ModChoice.")]
+	public ModComponentDefaultChoice? DefaultChoice { get; set; }
 
 	/// <summary>The mods a <see cref="InstallComponentKind.ModChoice"/> component offers, in display order.</summary>
 	[Description("For ModChoice, distinct mods in display order with at most one default.")]
