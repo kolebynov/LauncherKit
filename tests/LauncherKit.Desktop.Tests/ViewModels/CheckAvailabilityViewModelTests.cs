@@ -14,8 +14,8 @@ public sealed class CheckAvailabilityViewModelTests
 		var mocker = new AutoMocker(MockBehavior.Strict);
 		var check = new TaskCompletionSource<FeedAvailabilityCheckResult>();
 		mocker.GetMock<IFeedAvailabilityChecker>().Setup(x => x.CheckFeed(It.IsAny<CancellationToken>())).Returns(check.Task);
-		var sut = new CheckAvailabilityViewModel(
-			mocker.GetMock<IFeedAvailabilityChecker>().Object, _ => Task.CompletedTask);
+		mocker.Use<Func<CancellationToken, Task>>(_ => Task.CompletedTask);
+		var sut = mocker.CreateInstance<CheckAvailabilityViewModel>();
 
 		// Act
 		var execution = sut.CheckAvailabilityCommand.ExecuteAsync(null);
@@ -39,8 +39,8 @@ public sealed class CheckAvailabilityViewModelTests
 		var mocker = new AutoMocker(MockBehavior.Strict);
 		mocker.GetMock<IFeedAvailabilityChecker>()
 			.Setup(x => x.CheckFeed(It.IsAny<CancellationToken>())).ReturnsAsync(FeedAvailabilityCheckResult.Main.Instance);
-		var sut = new CheckAvailabilityViewModel(
-			mocker.GetMock<IFeedAvailabilityChecker>().Object, _ => Task.CompletedTask);
+		mocker.Use<Func<CancellationToken, Task>>(_ => Task.CompletedTask);
+		var sut = mocker.CreateInstance<CheckAvailabilityViewModel>();
 
 		// Act
 		await sut.CheckAvailabilityCommand.ExecuteAsync(null);
@@ -64,8 +64,8 @@ public sealed class CheckAvailabilityViewModelTests
 		var mocker = new AutoMocker(MockBehavior.Strict);
 		mocker.GetMock<IFeedAvailabilityChecker>()
 			.Setup(x => x.CheckFeed(It.IsAny<CancellationToken>())).ReturnsAsync(FeedAvailabilityCheckResult.Proxy.Instance);
-		var sut = new CheckAvailabilityViewModel(
-			mocker.GetMock<IFeedAvailabilityChecker>().Object, _ => Task.CompletedTask);
+		mocker.Use<Func<CancellationToken, Task>>(_ => Task.CompletedTask);
+		var sut = mocker.CreateInstance<CheckAvailabilityViewModel>();
 
 		// Act
 		await sut.CheckAvailabilityCommand.ExecuteAsync(null);
@@ -89,8 +89,8 @@ public sealed class CheckAvailabilityViewModelTests
 		var mocker = new AutoMocker(MockBehavior.Strict);
 		mocker.GetMock<IFeedAvailabilityChecker>()
 			.Setup(x => x.CheckFeed(It.IsAny<CancellationToken>())).ReturnsAsync(FeedAvailabilityCheckResult.Unavailable.Instance);
-		var sut = new CheckAvailabilityViewModel(
-			mocker.GetMock<IFeedAvailabilityChecker>().Object, _ => Task.CompletedTask);
+		mocker.Use<Func<CancellationToken, Task>>(_ => Task.CompletedTask);
+		var sut = mocker.CreateInstance<CheckAvailabilityViewModel>();
 
 		// Act
 		await sut.CheckAvailabilityCommand.ExecuteAsync(null);
@@ -121,8 +121,8 @@ public sealed class CheckAvailabilityViewModelTests
 		mocker.GetMock<IFeedAvailabilityChecker>()
 			.Setup(x => x.CheckFeed(It.IsAny<CancellationToken>()))
 			.Returns(() => results.Dequeue());
-		var sut = new CheckAvailabilityViewModel(
-			mocker.GetMock<IFeedAvailabilityChecker>().Object, _ => Task.CompletedTask);
+		mocker.Use<Func<CancellationToken, Task>>(_ => Task.CompletedTask);
+		var sut = mocker.CreateInstance<CheckAvailabilityViewModel>();
 		await sut.CheckAvailabilityCommand.ExecuteAsync(null);
 		Assert.That(sut.IsProxySuccess, Is.True);
 
@@ -162,8 +162,8 @@ public sealed class CheckAvailabilityViewModelTests
 		mocker.GetMock<IFeedAvailabilityChecker>()
 			.Setup(x => x.CheckFeed(It.IsAny<CancellationToken>()))
 			.Returns(() => results.Dequeue());
-		var sut = new CheckAvailabilityViewModel(
-			mocker.GetMock<IFeedAvailabilityChecker>().Object, _ => Task.CompletedTask);
+		mocker.Use<Func<CancellationToken, Task>>(_ => Task.CompletedTask);
+		var sut = mocker.CreateInstance<CheckAvailabilityViewModel>();
 		await sut.CheckAvailabilityCommand.ExecuteAsync(null);
 		Assert.That(sut.IsUnavailable, Is.True);
 
@@ -196,8 +196,8 @@ public sealed class CheckAvailabilityViewModelTests
 				await Task.Delay(Timeout.Infinite, cancellationToken);
 				return FeedAvailabilityCheckResult.Main.Instance;
 			});
-		var sut = new CheckAvailabilityViewModel(
-			mocker.GetMock<IFeedAvailabilityChecker>().Object, _ => Task.CompletedTask);
+		mocker.Use<Func<CancellationToken, Task>>(_ => Task.CompletedTask);
+		var sut = mocker.CreateInstance<CheckAvailabilityViewModel>();
 		var activation = await sut.Activator.Activate(CancellationToken.None);
 		var token = await started.Task;
 		Assert.That(sut.CheckStatus, Is.EqualTo(CheckAvailabilityStatus.InProgress));
@@ -233,8 +233,8 @@ public sealed class CheckAvailabilityViewModelTests
 				tokens.Add(cancellationToken);
 				return checks.Dequeue();
 			});
-		var sut = new CheckAvailabilityViewModel(
-			mocker.GetMock<IFeedAvailabilityChecker>().Object, _ => Task.CompletedTask);
+		mocker.Use<Func<CancellationToken, Task>>(_ => Task.CompletedTask);
+		var sut = mocker.CreateInstance<CheckAvailabilityViewModel>();
 		var firstActivation = await sut.Activator.Activate(CancellationToken.None);
 		var firstExecution = sut.CheckAvailabilityCommand.ExecutionTask!;
 
@@ -289,8 +289,8 @@ public sealed class CheckAvailabilityViewModelTests
 				tokens.Add(cancellationToken);
 				return checks.Dequeue();
 			});
-		var sut = new CheckAvailabilityViewModel(
-			mocker.GetMock<IFeedAvailabilityChecker>().Object, _ => Task.CompletedTask);
+		mocker.Use<Func<CancellationToken, Task>>(_ => Task.CompletedTask);
+		var sut = mocker.CreateInstance<CheckAvailabilityViewModel>();
 		var activation = await sut.Activator.Activate(CancellationToken.None);
 		var firstExecution = sut.CheckAvailabilityCommand.ExecutionTask!;
 		activation.Dispose();
@@ -328,13 +328,12 @@ public sealed class CheckAvailabilityViewModelTests
 			var finishes = 0;
 			var mocker = new AutoMocker(MockBehavior.Strict);
 			mocker.GetMock<IFeedAvailabilityChecker>().Setup(x => x.CheckFeed(It.IsAny<CancellationToken>())).ReturnsAsync(result);
-			var sut = new CheckAvailabilityViewModel(
-				mocker.GetMock<IFeedAvailabilityChecker>().Object,
-				_ =>
-				{
-					finishes++;
-					return Task.CompletedTask;
-				});
+			mocker.Use<Func<CancellationToken, Task>>(_ =>
+			{
+				finishes++;
+				return Task.CompletedTask;
+			});
+			var sut = mocker.CreateInstance<CheckAvailabilityViewModel>();
 			await sut.CheckAvailabilityCommand.ExecuteAsync(null);
 
 			await sut.FinishCommand.ExecuteAsync(null);

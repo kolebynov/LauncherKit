@@ -7,13 +7,13 @@ using LauncherKit.Core.FileSources;
 using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
 using LauncherKit.Core.Tests.TestSupport;
-using LauncherKit.Infrastructure;
 
 namespace LauncherKit.Core.Tests.Services;
 
 [TestFixture]
 public sealed class FeedAvailabilityCheckerTests
 {
+	private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(5);
 	private static readonly Uri MainFeedUri = new("https://main.test/");
 	private static readonly Uri ProxyFeedUri = new("https://proxy.test/");
 
@@ -89,7 +89,8 @@ public sealed class FeedAvailabilityCheckerTests
 	public async Task CheckFeed_CallerCancelsDuringTestDownload_PropagatesCancellation()
 	{
 		// Arrange
-		var mocker = CreateMocker();
+		var timeProvider = new FakeTimeProvider();
+		var mocker = CreateMocker(timeProvider);
 		using var cts = new CancellationTokenSource();
 		DownloadServerFallbackStubs.SingleCheckServer(mocker, DownloadServer.Main, MainFeedUri);
 		var source = mocker.GetMock<IFileSource>();
@@ -103,11 +104,12 @@ public sealed class FeedAvailabilityCheckerTests
 
 		// Act
 		var check = sut.CheckFeed(cts.Token);
-		var linkToken = await readStarted.Task;
+		var linkToken = await readStarted.Task.WaitAsync(TestTimeout);
 		cts.Cancel();
 
 		// Assert
-		Assert.That(async () => await check, Throws.InstanceOf<OperationCanceledException>());
+		Assert.That(async () => await check.WaitAsync(TestTimeout),
+			Throws.InstanceOf<OperationCanceledException>());
 		Assert.That(linkToken.IsCancellationRequested, Is.True);
 	}
 
@@ -161,43 +163,38 @@ public sealed class FeedAvailabilityCheckerTests
 	}
 
 	[Test]
-	public async Task CheckFeed_MainTimesOut_TriesProxyAndReturnsProxy()
+	public async Task CheckFeed_ServerCheckTimeout_CancelsReadAndOperationAtFifteenSeconds()
 	{
 		// Arrange
 		var timeProvider = new FakeTimeProvider();
 		var mocker = CreateMocker(timeProvider);
-		var urlResolver = mocker.GetMock<IUrlResolver>();
-		urlResolver.Setup(x => x.HasProxy(UrlKeys.Feed)).Returns(true);
-		urlResolver.Setup(x => x.GetUri(UrlKeys.Feed, DownloadServer.Main)).Returns(MainFeedUri);
-		urlResolver.Setup(x => x.GetUri(UrlKeys.Feed, DownloadServer.Proxy)).Returns(ProxyFeedUri);
-		urlResolver.SetupProperty(x => x.PreferredServer, DownloadServer.Main);
-		mocker.Use<ILogger<DownloadServerFallback>>(NullLogger<DownloadServerFallback>.Instance);
-		mocker.Use<IDownloadServerFallback>(mocker.CreateInstance<DownloadServerFallback>(enablePrivate: true));
+		DownloadServerFallbackStubs.SingleCheckServer(mocker, DownloadServer.Main, MainFeedUri);
 		var readStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
 		var source = mocker.GetMock<IFileSource>();
 		mocker.GetMock<IFeedFileSourceFactory>()
 			.Setup(x => x.Create(It.Is<DownloadInfo>(info => info.S3Path == "Test.zip"), MainFeedUri))
 			.Returns(source.Object);
-		mocker.GetMock<IFeedFileSourceFactory>()
-			.Setup(x => x.Create(It.Is<DownloadInfo>(info => info.S3Path == "Test.zip"), ProxyFeedUri))
-			.Returns(source.Object);
-		source.SetupSequence(x => x.OpenStream(null, null, It.IsAny<CancellationToken>()))
-			.ReturnsAsync(new BlockingFileStream(readStarted))
-			.ReturnsAsync(new MemoryFileStream([1, 2, 3]));
+		source.Setup(x => x.OpenStream(null, null, It.IsAny<CancellationToken>()))
+			.ReturnsAsync(new BlockingFileStream(readStarted));
 		var sut = mocker.CreateInstance<FeedAvailabilityChecker>();
 
 		// Act
 		var check = sut.CheckFeed(CancellationToken.None);
-		var timeoutToken = await readStarted.Task;
-		timeProvider.Advance(TimeSpan.FromSeconds(15));
-		var result = await check;
+		var readToken = await readStarted.Task.WaitAsync(TestTimeout);
+		timeProvider.Advance(TimeSpan.FromSeconds(14));
 
 		// Assert
 		Assert.Multiple(() =>
 		{
-			Assert.That(result is FeedAvailabilityCheckResult.Proxy, Is.True);
-			Assert.That(timeoutToken.IsCancellationRequested, Is.True);
+			Assert.That(check.IsCompleted, Is.False);
+			Assert.That(readToken.IsCancellationRequested, Is.False);
 		});
+
+		timeProvider.Advance(TimeSpan.FromSeconds(1));
+
+		Assert.That(async () => await check.WaitAsync(TestTimeout),
+			Throws.InstanceOf<OperationCanceledException>());
+		Assert.That(readToken.IsCancellationRequested, Is.True);
 	}
 
 	private static void ConfigureTestFile(AutoMocker mocker, Uri feedBaseUri)
