@@ -3,6 +3,7 @@ using LauncherKit.Core.Exceptions;
 using LauncherKit.Core.Feed;
 using LauncherKit.Core.FileSources;
 using LauncherKit.Core.Services.Abstractions;
+using LauncherKit.Infrastructure;
 
 namespace LauncherKit.Core.Services;
 
@@ -31,16 +32,31 @@ public sealed class FeedAvailabilityChecker : IFeedAvailabilityChecker
 		_timeProvider = timeProvider;
 	}
 
-	public async Task<bool> CheckFeed()
+	public async Task<FeedAvailabilityCheckResult> CheckFeed(CancellationToken cancellationToken)
 	{
 		try
 		{
-			return await _downloadServerFallback.Execute(UrlKeys.Feed, CheckServer, CancellationToken.None);
+			var result = await _downloadServerFallback.Execute(
+				UrlKeys.Feed, CheckServer, DownloadServer.Main, cancellationToken);
+			var server = result.Server;
+			return server switch
+			{
+				DownloadServer.Main => FeedAvailabilityCheckResult.Main.Instance,
+				DownloadServer.Proxy => FeedAvailabilityCheckResult.Proxy.Instance,
+				_ => throw new ArgumentOutOfRangeException(nameof(server), server, "Unknown download server"),
+			};
 		}
 		catch (DownloadServersUnavailableException e)
 		{
 			_logger.LogWarning(e, "Download servers are unavailable");
-			return false;
+			return FeedAvailabilityCheckResult.Unavailable.Instance;
+		}
+		catch (Exception e) when (cancellationToken.IsCancellationRequested
+			&& e is not OperationCanceledException
+			&& DownloadServerFallback.IsServerFailure(e))
+		{
+			// A network failure racing with setup cancellation is cancellation; other failures propagate unchanged.
+			throw new OperationCanceledException(cancellationToken);
 		}
 	}
 

@@ -252,7 +252,7 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 		_loadEventsSubject.OnNext(FeedLoadEvent.Started.Instance);
 		try
 		{
-			var feed = await _downloadServerFallback.Execute(
+			var feed = (await _downloadServerFallback.Execute(
 				UrlKeys.Feed,
 				async (feedBaseUri, ct) =>
 				{
@@ -260,7 +260,8 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 					await using var stream = await httpClient.GetStreamAsync(new Uri(feedBaseUri, _feedPath), ct);
 					return (await JsonSerializer.DeserializeAsync(stream, SourceGeneratedJsonContext.Default.FeedData, ct))!;
 				},
-				disposeToken);
+				null,
+				disposeToken)).Result;
 			FeedValidator.Validate(feed);
 			_lastLoadedFeed = feed;
 			_loadEventsSubject.OnNext(FeedLoadEvent.Succeeded.Instance);

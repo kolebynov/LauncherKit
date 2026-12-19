@@ -35,11 +35,12 @@ internal sealed class SelectModpackComponentsMicroTask : IAppMicroTask
 		stepSubject.OnNext(GetDownloadSizesStep);
 		var downloads = _offer.Components.SelectMany(x => x.Options).SelectMany(x => x.Downloads)
 			.Distinct().ToList();
-		var sizes = await _downloadServerFallback.Execute(
+		var sizes = (await _downloadServerFallback.Execute(
 			UrlKeys.Feed,
 			(feedBaseUri, ct) => Task.WhenAll(downloads.Select(x =>
 				_feedFileSourceFactory.Create(x, feedBaseUri).GetFileSize(ct).AsTask())),
-			cancellationToken);
+			null,
+			cancellationToken)).Result;
 		var sizeByDownload = downloads.Zip(sizes).ToDictionary(x => x.First, x => x.Second);
 		var componentChoices = new ModpackComponentChoices(_offer, x => sizeByDownload[x]);
 

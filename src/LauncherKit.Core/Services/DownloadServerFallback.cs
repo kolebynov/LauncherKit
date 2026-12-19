@@ -16,17 +16,29 @@ internal sealed class DownloadServerFallback : IDownloadServerFallback
 		_logger = logger;
 	}
 
-	public async Task<T> Execute<T>(
-		string endpointKey, Func<Uri, CancellationToken, Task<T>> operation, CancellationToken cancellationToken)
+	public Task<DownloadServerResult<T>> Execute<T>(
+		string endpointKey, Func<Uri, CancellationToken, Task<T>> operation, DownloadServer? firstServer,
+		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(operation);
+		return ExecuteOnServers(
+			endpointKey, firstServer ?? _urlResolver.PreferredServer, operation, preferFirstSuccess: firstServer is not null,
+			cancellationToken);
+	}
+
+	private async Task<DownloadServerResult<T>> ExecuteOnServers<T>(
+		string endpointKey, DownloadServer firstServer, Func<Uri, CancellationToken, Task<T>> operation,
+		bool preferFirstSuccess, CancellationToken cancellationToken)
+	{
 		if (!_urlResolver.HasProxy(endpointKey))
 		{
 			try
 			{
-				return await operation(_urlResolver.GetUri(endpointKey, DownloadServer.Main), cancellationToken);
+				var result = await ExecuteOperation(
+					_urlResolver.GetUri(endpointKey, DownloadServer.Main), operation, cancellationToken);
+				return new DownloadServerResult<T>(result, DownloadServer.Main);
 			}
-			catch (Exception e) when (IsServerFailure(e, cancellationToken))
+			catch (Exception e) when (!cancellationToken.IsCancellationRequested && IsServerFailure(e))
 			{
 				_logger.LogError(e, "Download from the {Server} server failed and {EndpointKey} has no proxy",
 					DownloadServer.Main, endpointKey);
@@ -34,43 +46,63 @@ internal sealed class DownloadServerFallback : IDownloadServerFallback
 			}
 		}
 
-		var preferredServer = _urlResolver.PreferredServer;
-		Exception preferredServerException;
+		Exception firstServerException;
 		try
 		{
-			return await operation(_urlResolver.GetUri(endpointKey, preferredServer), cancellationToken);
+			var result = await ExecuteOperation(
+				_urlResolver.GetUri(endpointKey, firstServer), operation, cancellationToken);
+			if (preferFirstSuccess)
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				SetPreferredServer(firstServer);
+			}
+			return new DownloadServerResult<T>(result, firstServer);
 		}
-		catch (Exception e) when (IsServerFailure(e, cancellationToken))
+		catch (Exception e) when (!cancellationToken.IsCancellationRequested && IsServerFailure(e))
 		{
-			_logger.LogWarning(e, "Download from the {Server} server failed, trying the other server", preferredServer);
-			preferredServerException = e;
+			_logger.LogWarning(e, "Download from the {Server} server failed, trying the other server", firstServer);
+			firstServerException = e;
 		}
 
-		var otherServer = preferredServer == DownloadServer.Main ? DownloadServer.Proxy : DownloadServer.Main;
-		T result;
+		var secondServer = firstServer == DownloadServer.Main ? DownloadServer.Proxy : DownloadServer.Main;
+		T secondResult;
 		try
 		{
-			result = await operation(_urlResolver.GetUri(endpointKey, otherServer), cancellationToken);
+			secondResult = await ExecuteOperation(
+				_urlResolver.GetUri(endpointKey, secondServer), operation, cancellationToken);
 		}
-		catch (Exception e) when (IsServerFailure(e, cancellationToken))
+		catch (Exception e) when (!cancellationToken.IsCancellationRequested && IsServerFailure(e))
 		{
-			_logger.LogError(e, "Download from the {Server} server failed too", otherServer);
-			throw otherServer == DownloadServer.Proxy
-				? new DownloadServersUnavailableException(preferredServerException, e)
-				: new DownloadServersUnavailableException(e, preferredServerException);
+			_logger.LogError(e, "Download from the {Server} server failed too", secondServer);
+			var (mainException, proxyException) = firstServer == DownloadServer.Main
+				? (firstServerException, e)
+				: (e, firstServerException);
+			throw new DownloadServersUnavailableException(mainException, proxyException);
 		}
 
-		SetPreferredServer(otherServer);
+		cancellationToken.ThrowIfCancellationRequested();
+		SetPreferredServer(secondServer);
+		return new DownloadServerResult<T>(secondResult, secondServer);
+	}
+
+	private static async Task<T> ExecuteOperation<T>(
+		Uri baseUri, Func<Uri, CancellationToken, Task<T>> operation, CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+		var result = await operation(baseUri, cancellationToken);
+		cancellationToken.ThrowIfCancellationRequested();
 		return result;
 	}
 
-	/// <remarks>
-	/// Only failures caused by the server or the network between: anything else, such as a full disk, would fail
-	/// on the other server the same way. A cancellation the caller did not request is a timeout.
-	/// </remarks>
-	private static bool IsServerFailure(Exception exception, CancellationToken cancellationToken) =>
-		exception is HttpRequestException or HttpIOException or TimeoutException or TimeoutRejectedException ||
-		(exception is OperationCanceledException && !cancellationToken.IsCancellationRequested);
+	/// <summary>
+	/// Whether <paramref name="exception"/> is a server or network failure: only failures caused by the server or the
+	/// network between, since anything else, such as a full disk, would fail on the other server the same way. A
+	/// cancellation the caller did not request is a timeout. Shared with the availability check, which treats these
+	/// failures as cancellation when the caller cancels.
+	/// </summary>
+	internal static bool IsServerFailure(Exception exception) =>
+		exception is HttpRequestException or HttpIOException or TimeoutException or TimeoutRejectedException
+			or OperationCanceledException;
 
 	private void SetPreferredServer(DownloadServer server)
 	{

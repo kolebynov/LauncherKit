@@ -37,6 +37,7 @@ internal sealed class InstallationAnalyticsService : IInstallationAnalyticsServi
 				await Report(httpClient, baseUri, installationEvent, ct);
 				return true;
 			},
+			null,
 			cancellationToken);
 	}
 

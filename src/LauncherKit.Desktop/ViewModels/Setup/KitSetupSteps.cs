@@ -146,8 +146,8 @@ public sealed class AvailabilityCheckState(IGlobalKeyValueStorage storage)
 }
 
 /// <summary>
-/// Checks the download servers; moves on once the check finished, even when no server works. A success is recorded in
-/// <see cref="AvailabilityCheckState"/> at once, continuing after a failure only for this run.
+/// Checks the download servers; moves on once the check finished, even when no server works. A main or proxy success
+/// is recorded in <see cref="AvailabilityCheckState"/> at once, continuing after a failure only for this run.
 /// </summary>
 public class AvailabilitySetupStepViewModel : SetupStepViewModel
 {

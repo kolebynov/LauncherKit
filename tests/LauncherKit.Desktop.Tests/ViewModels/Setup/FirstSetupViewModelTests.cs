@@ -167,13 +167,15 @@ public sealed class FirstSetupViewModelTests
 		}));
 	}
 
-	[TestCase(true, 1)]
-	[TestCase(false, 0)]
-	public async Task AvailabilityStep_CheckFinished_StoresKeyOnlyAfterSuccess(bool isAvailable, int stored)
+	[TestCase(CheckAvailabilityStatus.Success, 1)]
+	[TestCase(CheckAvailabilityStatus.ProxySuccess, 1)]
+	[TestCase(CheckAvailabilityStatus.Failed, 0)]
+	public async Task AvailabilityStep_CheckFinished_StoresKeyOnlyAfterMainOrProxySuccess(
+		CheckAvailabilityStatus status, int stored)
 	{
 		// Arrange
 		var mocker = CreateMocker(new AppSettings());
-		mocker.GetMock<IFeedAvailabilityChecker>().Setup(x => x.CheckFeed()).ReturnsAsync(isAvailable);
+		mocker.GetMock<IFeedAvailabilityChecker>().Setup(x => x.CheckFeed(It.IsAny<CancellationToken>())).ReturnsAsync(CheckResultFor(status));
 		var sut = new AvailabilitySetupStepViewModel(mocker.Get<IFeedAvailabilityChecker>(), mocker.Get<AvailabilityCheckState>());
 
 		// Act
@@ -184,11 +186,106 @@ public sealed class FirstSetupViewModelTests
 	}
 
 	[Test]
+	public async Task AvailabilityStep_SuccessFollowedByFailedRecheck_KeepsStoredKey()
+	{
+		// Arrange
+		var mocker = CreateMocker(new AppSettings());
+		var succeeded = false;
+		var storage = mocker.GetMock<IGlobalKeyValueStorage>();
+		storage.Setup(x => x.HasKey(AvailabilityCheckState.CheckSucceededKey)).Returns(() => succeeded);
+		storage.Setup(x => x.Set(AvailabilityCheckState.CheckSucceededKey, "1")).Callback(() => succeeded = true);
+		var state = mocker.Get<AvailabilityCheckState>();
+		var checker = mocker.GetMock<IFeedAvailabilityChecker>();
+		checker.Setup(x => x.CheckFeed(It.IsAny<CancellationToken>())).ReturnsAsync(FeedAvailabilityCheckResult.Proxy.Instance);
+		var sut = new AvailabilitySetupStepViewModel(checker.Object, state);
+		Assert.That(state.IsRequired, Is.True);
+		await sut.Availability.CheckAvailabilityCommand.ExecuteAsync(null);
+		Assert.That(state.IsRequired, Is.False);
+
+		// Act
+		checker.Setup(x => x.CheckFeed(It.IsAny<CancellationToken>())).ReturnsAsync(FeedAvailabilityCheckResult.Unavailable.Instance);
+		await sut.Availability.CheckAvailabilityCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.Availability.IsUnavailable, Is.True);
+			Assert.That(state.IsRequired, Is.False);
+		});
+		storage.Verify(x => x.Set(AvailabilityCheckState.CheckSucceededKey, "1"), Times.Once);
+	}
+
+	[Test]
+	public async Task AvailabilityStep_CancelledCheckWithLateSuccess_DoesNotStoreKey()
+	{
+		// Arrange
+		var mocker = CreateMocker(new AppSettings());
+		var check = new TaskCompletionSource<FeedAvailabilityCheckResult>();
+		mocker.GetMock<IFeedAvailabilityChecker>()
+			.Setup(x => x.CheckFeed(It.IsAny<CancellationToken>()))
+			.Returns(check.Task);
+		var sut = new AvailabilitySetupStepViewModel(
+			mocker.Get<IFeedAvailabilityChecker>(), mocker.Get<AvailabilityCheckState>());
+		var activation = await sut.Availability.Activator.Activate(CancellationToken.None);
+		activation.Dispose();
+
+		// Act
+		check.SetResult(FeedAvailabilityCheckResult.Proxy.Instance);
+		await sut.Availability.CheckAvailabilityCommand.ExecutionTask!;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.Availability.IsAvailable, Is.False);
+			Assert.That(sut.Availability.IsProxySuccess, Is.False);
+			Assert.That(sut.Availability.CanRetry, Is.False);
+		});
+		mocker.GetMock<IGlobalKeyValueStorage>().Verify(
+			x => x.Set(AvailabilityCheckState.CheckSucceededKey, "1"), Times.Never);
+	}
+
+	[Test]
+	public async Task AvailabilityStep_CancelledCheckWithCancellation_DoesNotStoreKeyOrMarkFailed()
+	{
+		// Arrange
+		var mocker = CreateMocker(new AppSettings());
+		var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+		mocker.GetMock<IFeedAvailabilityChecker>()
+			.Setup(x => x.CheckFeed(It.IsAny<CancellationToken>()))
+			.Returns(async (CancellationToken cancellationToken) =>
+			{
+				started.SetResult(cancellationToken);
+				await Task.Delay(Timeout.Infinite, cancellationToken);
+				return FeedAvailabilityCheckResult.Main.Instance;
+			});
+		var sut = new AvailabilitySetupStepViewModel(
+			mocker.Get<IFeedAvailabilityChecker>(), mocker.Get<AvailabilityCheckState>());
+		var activation = await sut.Availability.Activator.Activate(CancellationToken.None);
+		var token = await started.Task;
+
+		// Act
+		activation.Dispose();
+		await sut.Availability.CheckAvailabilityCommand.ExecutionTask!;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(token.IsCancellationRequested, Is.True);
+			Assert.That(sut.Availability.IsAvailable, Is.False);
+			Assert.That(sut.Availability.IsUnavailable, Is.False);
+			Assert.That(sut.Availability.CanRetry, Is.False);
+		});
+		mocker.GetMock<IGlobalKeyValueStorage>().Verify(
+			x => x.Set(AvailabilityCheckState.CheckSucceededKey, "1"), Times.Never);
+	}
+
+	[Test]
 	public async Task AvailabilityStep_ContinueWithoutDownloads_SkipsCheckOnlyUntilNextStart()
 	{
 		// Arrange
 		var mocker = CreateMocker(new AppSettings { SkyrimDirectory = "Skyrim", AppDataDirectory = "Data" });
-		mocker.GetMock<IFeedAvailabilityChecker>().Setup(x => x.CheckFeed()).ReturnsAsync(false);
+		mocker.GetMock<IFeedAvailabilityChecker>().Setup(x => x.CheckFeed(It.IsAny<CancellationToken>()))
+			.ReturnsAsync(FeedAvailabilityCheckResult.Unavailable.Instance);
 		mocker.GetMock<ISettingsService>().Setup(x => x.SaveSettings(It.IsAny<AllSettings>())).Returns(Task.CompletedTask);
 		var steps = CreateKitSteps(mocker, out var context);
 		var sut = CreateSut(mocker, context, steps);
@@ -290,7 +387,8 @@ public sealed class FirstSetupViewModelTests
 	{
 		// Arrange
 		var mocker = CreateMocker(new AppSettings { SkyrimDirectory = "Skyrim" });
-		mocker.GetMock<IFeedAvailabilityChecker>().Setup(x => x.CheckFeed()).ReturnsAsync(false);
+		mocker.GetMock<IFeedAvailabilityChecker>().Setup(x => x.CheckFeed(It.IsAny<CancellationToken>()))
+			.ReturnsAsync(FeedAvailabilityCheckResult.Unavailable.Instance);
 		mocker.GetMock<ISettingsService>().Setup(x => x.SaveSettings(It.IsAny<AllSettings>())).Returns(Task.CompletedTask);
 		var steps = CreateKitSteps(mocker, out var context);
 		var sut = CreateSut(mocker, context, steps);
@@ -304,6 +402,34 @@ public sealed class FirstSetupViewModelTests
 
 		// Assert
 		Assert.That(sut.State, Is.EqualTo(FirstSetupState.Finished));
+	}
+
+	[Test]
+	public async Task AvailabilityStep_ProxySuccessFinish_CompletesSetupAndStoresKey()
+	{
+		// Arrange
+		var mocker = CreateMocker(new AppSettings { SkyrimDirectory = "Skyrim" });
+		mocker.GetMock<IFeedAvailabilityChecker>().Setup(x => x.CheckFeed(It.IsAny<CancellationToken>()))
+			.ReturnsAsync(FeedAvailabilityCheckResult.Proxy.Instance);
+		mocker.GetMock<ISettingsService>().Setup(x => x.SaveSettings(It.IsAny<AllSettings>())).Returns(Task.CompletedTask);
+		var steps = CreateKitSteps(mocker, out var context);
+		var sut = CreateSut(mocker, context, steps);
+		await sut.Start();
+		await ((AppDataDirectorySetupStepViewModel)sut.CurrentStep!).NextCommand.ExecuteAsync(null);
+		var availability = ((AvailabilitySetupStepViewModel)sut.CurrentStep!).Availability;
+		await availability.CheckAvailabilityCommand.ExecuteAsync(null);
+
+		// Act
+		await availability.FinishCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.State, Is.EqualTo(FirstSetupState.Finished));
+			Assert.That(availability.IsProxySuccess, Is.True);
+		});
+		mocker.GetMock<IGlobalKeyValueStorage>().Verify(
+			x => x.Set(AvailabilityCheckState.CheckSucceededKey, "1"), Times.Once);
 	}
 
 	[TestCase(null, true)]
@@ -382,6 +508,14 @@ public sealed class FirstSetupViewModelTests
 			CultureInfo.DefaultThreadCurrentUICulture = previous;
 		}
 	}
+
+	private static FeedAvailabilityCheckResult CheckResultFor(CheckAvailabilityStatus status) => status switch
+	{
+		CheckAvailabilityStatus.Success => FeedAvailabilityCheckResult.Main.Instance,
+		CheckAvailabilityStatus.ProxySuccess => FeedAvailabilityCheckResult.Proxy.Instance,
+		CheckAvailabilityStatus.Failed => FeedAvailabilityCheckResult.Unavailable.Instance,
+		_ => throw new ArgumentOutOfRangeException(nameof(status), status, "Not a check result"),
+	};
 
 	private static IReadOnlyList<SetupStepViewModel> CreateKitSteps(AutoMocker mocker, out FirstSetupContext context)
 	{

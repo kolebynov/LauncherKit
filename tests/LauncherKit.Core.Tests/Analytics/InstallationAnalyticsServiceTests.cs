@@ -2,6 +2,7 @@ using System.Net;
 using NuGet.Versioning;
 using RichardSzalay.MockHttp;
 using LauncherKit.Core.Analytics;
+using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
 using LauncherKit.TestSupport;
 
@@ -52,9 +53,11 @@ public sealed class InstallationAnalyticsServiceTests
 		MockHttpClientFactory.Factory(mocker, AppConstants.AnalyticsHttpClient, handler);
 		mocker.GetMock<IDownloadServerFallback>()
 			.Setup(x => x.Execute(
-				UrlKeys.Analytics, It.IsAny<Func<Uri, CancellationToken, Task<bool>>>(), It.IsAny<CancellationToken>()))
-			.Returns((string _, Func<Uri, CancellationToken, Task<bool>> operation, CancellationToken ct) =>
-				operation(baseUri, ct));
+				UrlKeys.Analytics, It.IsAny<Func<Uri, CancellationToken, Task<bool>>>(), It.IsAny<DownloadServer?>(),
+				It.IsAny<CancellationToken>()))
+			.Returns(async (string _, Func<Uri, CancellationToken, Task<bool>> operation, DownloadServer? _,
+				CancellationToken ct) =>
+				new DownloadServerResult<bool>(await operation(baseUri, ct), DownloadServer.Main));
 		mocker.GetMock<IInstallationIdProvider>()
 			.Setup(x => x.GetInstallationId())
 			.Returns("install-id");

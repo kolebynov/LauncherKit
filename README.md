@@ -301,7 +301,7 @@ services.TryAddEnumerable(ServiceDescriptor.Singleton<IGameEnvironmentProvider, 
 
 #### First setup steps
 
-`FirstSetupViewModel` routes through the steps of every registered `ISetupStepProvider`, in ascending `Order`. The kit registers providers for the language, the Skyrim directory, the data directory and the download server check. The language step (`en`/`ru`, no operating-system option) appears until `App:Language` holds one of them, so set `App:Language` in `GetInMemoryConfiguration()` to fix the language and skip it. To add a step, derive from `SetupStepViewModel`: validate and apply your input to `FirstSetupContext.Settings`, then call `GoNext()`. Map the step to a view in your `IViewRegistry`, and register a provider:
+`FirstSetupViewModel` routes through the steps of every registered `ISetupStepProvider`, in ascending `Order`. The kit registers providers for the language, the Skyrim directory, the data directory and the download server check. The language step (`en`/`ru`, no operating-system option) appears until `App:Language` holds one of them, so set `App:Language` in `GetInMemoryConfiguration()` to fix the language and skip it. The download server check tries the main server first on every attempt and the proxy only after a main server failure; a proxy-only success is reported as `CheckAvailabilityStatus.ProxySuccess` (`CheckAvailabilityViewModel.IsProxySuccess`) and still counts as available and finishable, with `CanRetry` true after a proxy success or failure. Leaving the availability view cancels a running check, and a return starts a new check immediately; a cancelled check cannot change the preferred server or overwrite a newer result. To add a step, derive from `SetupStepViewModel`: validate and apply your input to `FirstSetupContext.Settings`, then call `GoNext()`. Map the step to a view in your `IViewRegistry`, and register a provider:
 
 ```csharp
 public sealed class TermsSetupStepProvider(ITermsStore terms) : ISetupStepProvider
@@ -336,7 +336,7 @@ The configuration is read in this order, each source overriding the previous: `G
 }
 ```
 
-- `Urls:<key>` needs `MainUrl`; `ProxyUrl` (a fallback server) and `BearerToken` are optional. With a proxy, a request that fails because of the server is retried once on the other server, which then stays preferred for the run. Without one, requests go to `MainUrl` only.
+- `Urls:<key>` needs `MainUrl`; `ProxyUrl` (a fallback server) and `BearerToken` are optional. With a proxy, a request that fails because of the server is retried once on the other server, which then stays preferred for the run; the availability check instead tries `MainUrl` first every time and makes the server that works preferred. Without one, requests go to `MainUrl` only.
 - The feed is `{Urls:Feed}/{Feed:FeedPath}`; the downloads, logos and changelogs it references are paths on the same server (the bucket root). Edit it with the feed editor.
 - `Discord` is optional: without `Discord:ClientId`, `SettingsViewModel.DiscordIntegration` is null and the consumer hides Discord linking. The Discord application must be a public client with `http://127.0.0.1:{RedirectPort}/discord/callback` registered as a redirect URI.
 - `Download`, `App` and `Window` hold user settings that the launcher writes to `appsettings.override.json`.
