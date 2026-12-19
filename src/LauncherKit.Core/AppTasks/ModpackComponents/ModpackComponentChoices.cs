@@ -18,18 +18,7 @@ public sealed class ModpackComponentChoices
 		_selection = offer.Selection;
 		foreach (var component in offer.Components)
 		{
-			var defaultOption = component.Options.FirstOrDefault(x => x is { IsDefault: true, InstallTask: not null });
-			var options = component.Options.Select(option => new ChoiceOption
-			{
-				Name = component.Definition.Kind == InstallComponentKind.Mod
-					? ChoiceText.YesOption.Instance
-					: new ChoiceText.Content(option.Name),
-				Description = new ChoiceText.ComponentOptionDescription(option.Name, option.OptionDescription,
-					option.InstallTask == null ? null : option.Downloads.Sum(getDownloadSize)),
-				IsSelectedByDefault = ReferenceEquals(option, defaultOption),
-				UnavailableReason = option.InstallTask == null ? ChoiceText.UnavailableModNotUpdated.Instance : (ChoiceText?)null,
-			}).ToList();
-			options.Add(new ChoiceOption { Name = ChoiceText.NoneOption.Instance, Description = new ChoiceText.Content(""), IsSelectedByDefault = defaultOption == null });
+			var options = CreateOptions(component, getDownloadSize);
 			var step = new ChoiceStep
 			{
 				Title = new ChoiceText.Content(component.Definition.Title.Resolve()),
@@ -42,6 +31,59 @@ public sealed class ModpackComponentChoices
 
 		Steps = _steps.Select(x => x.Step).ToArray();
 	}
+
+	private static List<ChoiceOption> CreateOptions(ModpackComponentOffer component, Func<DownloadInfo, long> getDownloadSize)
+	{
+		switch (component.Definition.Kind)
+		{
+			case InstallComponentKind.Mod:
+			{
+				var defaultChoice = component.Definition.DefaultChoice
+					?? throw new InvalidOperationException($"Mod component '{component.Definition.Id}' has no DefaultChoice.");
+				var (selectInstall, selectNotInstall) = defaultChoice switch
+				{
+					ModComponentDefaultChoice.Nothing => (false, false),
+					ModComponentDefaultChoice.Install => (true, false),
+					ModComponentDefaultChoice.NotInstall => (false, true),
+				};
+				var options = component.Options
+					.Select(option => CreateChoiceOption(ChoiceText.YesOption.Instance, option,
+						selectInstall && option.InstallTask != null, getDownloadSize))
+					.ToList();
+				options.Add(CreateNoneOption(selectNotInstall));
+				return options;
+			}
+			case InstallComponentKind.ModChoice:
+			{
+				var defaultOption = component.Options.FirstOrDefault(x => x is { IsDefault: true, InstallTask: not null });
+				var options = component.Options
+					.Select(option => CreateChoiceOption(new ChoiceText.Content(option.Name), option,
+						ReferenceEquals(option, defaultOption), getDownloadSize))
+					.ToList();
+				options.Add(CreateNoneOption(defaultOption == null));
+				return options;
+			}
+			default:
+				throw new InvalidOperationException($"Unsupported install component kind '{component.Definition.Kind}'.");
+		}
+	}
+
+	private static ChoiceOption CreateChoiceOption(ChoiceText name, ModComponentOption option, bool isSelectedByDefault,
+		Func<DownloadInfo, long> getDownloadSize) => new()
+	{
+		Name = name,
+		Description = new ChoiceText.ComponentOptionDescription(option.Name, option.OptionDescription,
+			option.InstallTask == null ? null : option.Downloads.Sum(getDownloadSize)),
+		IsSelectedByDefault = isSelectedByDefault,
+		UnavailableReason = option.InstallTask == null ? ChoiceText.UnavailableModNotUpdated.Instance : (ChoiceText?)null,
+	};
+
+	private static ChoiceOption CreateNoneOption(bool isSelectedByDefault) => new()
+	{
+		Name = ChoiceText.NoneOption.Instance,
+		Description = new ChoiceText.Content(""),
+		IsSelectedByDefault = isSelectedByDefault,
+	};
 
 	public void Apply(IReadOnlyList<ChoiceStepSelection> selections)
 	{

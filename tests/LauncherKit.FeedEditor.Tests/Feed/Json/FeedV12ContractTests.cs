@@ -4,6 +4,7 @@ using LauncherKit.Core;
 using LauncherKit.Core.Feed.Mods;
 using LauncherKit.FeedEditor.Feed;
 using LauncherKit.FeedEditor.Feed.Json;
+using LauncherKit.Infrastructure;
 using NuGet.Versioning;
 
 namespace LauncherKit.FeedEditor.Tests.Feed.Json;
@@ -22,12 +23,14 @@ public sealed class FeedV12ContractTests
 			Assert.That(result["ModpackChangelogs"]!.AsArray(), Is.Not.Empty);
 			Assert.That(result["DefaultLanguage"]!.GetValue<string>(), Is.EqualTo("ru"));
 			Assert.That(result["InstallComponents"]![0]!["Kind"]!.GetValue<string>(), Is.EqualTo("ModChoice"));
+			Assert.That(result["InstallComponents"]![0]!["DefaultChoice"], Is.Null);
 			Assert.That(result["InstallComponents"]![0]!["Options"]![0]!["ModName"]!.GetValue<string>(), Is.EqualTo("MD's Graphics Lite"));
 			Assert.That(result["InstallComponents"]![0]!["Options"]![0]!["IsDefault"]!.GetValue<bool>(), Is.True);
 			Assert.That(result["ModCategories"]![0]!["Id"]!.GetValue<string>(), Is.EqualTo("graph-packs"));
 			Assert.That(result["Mods"]![0]!["CategoryId"]!.GetValue<string>(), Is.EqualTo("graph-packs"));
 			Assert.That(result["InstallComponents"]![1]!["Kind"]!.GetValue<string>(), Is.EqualTo("Mod"));
 			Assert.That(result["InstallComponents"]![1]!["ModName"]!.GetValue<string>(), Is.EqualTo("WispShelter"));
+			Assert.That(result["InstallComponents"]![1]!["DefaultChoice"]!["$type"]!.GetValue<string>(), Is.EqualTo("Nothing"));
 			Assert.That(result["Prerequisites"]![0]!["Id"]!.GetValue<string>(), Is.EqualTo("directx9"));
 			Assert.That(result["Prerequisites"]![0]!["Arguments"]!.GetValue<string>(), Is.EqualTo("/silent"));
 		});
@@ -69,13 +72,41 @@ public sealed class FeedV12ContractTests
 			Assert.That(launcher["Prerequisites"]![0]!["Arguments"]!.GetValue<string>(), Is.EqualTo("/silent"));
 			foreach (var componentIndex in Enumerable.Range(0, feed.InstallComponents.Count))
 			{
-				foreach (var field in new[] { "Id", "Kind", "ModName", "Options", "Title", "Description", "SupportedModpackVersion", "Order" })
+				foreach (var field in new[] { "Id", "Kind", "ModName", "DefaultChoice", "Options", "Title", "Description", "SupportedModpackVersion", "Order" })
 				{
 					Assert.That(JsonNode.DeepEquals(launcher["InstallComponents"]![componentIndex]![field],
 						editor["InstallComponents"]![componentIndex]![field]), Is.True, $"Component {componentIndex}, {field}");
 				}
 			}
 		});
+	}
+
+	[TestCaseSource(nameof(DefaultChoiceCases))]
+	public void Serialize_ModComponentDefaultChoice_RoundTripsBetweenEditorAndLauncher(
+		ModComponentDefaultChoice editorChoice, Type expectedCoreType, string expectedDiscriminator)
+	{
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		feed.InstallComponents[1].DefaultChoice = editorChoice;
+
+		var editorJson = FeedJson.Serialize(feed);
+		var editorNode = JsonNode.Parse(editorJson)!["InstallComponents"]![1]!["DefaultChoice"]!;
+		var runtimeFeed = JsonSerializer.Deserialize(editorJson, SourceGeneratedJsonContext.Default.FeedData)!;
+		var launcherJson = JsonSerializer.Serialize(runtimeFeed, SourceGeneratedJsonContext.Default.FeedData);
+		var launcherNode = JsonNode.Parse(launcherJson)!["InstallComponents"]![1]!["DefaultChoice"]!;
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(editorNode["$type"]!.GetValue<string>(), Is.EqualTo(expectedDiscriminator));
+			Assert.That(runtimeFeed.InstallComponents[1].DefaultChoice, Is.TypeOf(expectedCoreType));
+			Assert.That(JsonNode.DeepEquals(launcherNode, editorNode), Is.True);
+		});
+	}
+
+	private static IEnumerable<TestCaseData> DefaultChoiceCases()
+	{
+		yield return new TestCaseData(ModComponentDefaultChoice.Nothing.Instance, typeof(LauncherKit.Core.Feed.ModComponentDefaultChoice.Nothing), "Nothing");
+		yield return new TestCaseData(ModComponentDefaultChoice.Install.Instance, typeof(LauncherKit.Core.Feed.ModComponentDefaultChoice.Install), "Install");
+		yield return new TestCaseData(ModComponentDefaultChoice.NotInstall.Instance, typeof(LauncherKit.Core.Feed.ModComponentDefaultChoice.NotInstall), "NotInstall");
 	}
 
 	[Test]

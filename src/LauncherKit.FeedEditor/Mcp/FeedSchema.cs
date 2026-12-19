@@ -134,7 +134,7 @@ public static class FeedSchema
 		if (info.Type == typeof(ModPlacementModel))
 		{
 			return Cases(
-				Placement("UnderSeparator", new JsonObject
+				CaseObject("UnderSeparator", new JsonObject
 				{
 					["Separator"] = new JsonObject
 					{
@@ -142,7 +142,7 @@ public static class FeedSchema
 						["description"] = "Displayed separator name without the _separator suffix. Created if missing.",
 					},
 				}),
-				Placement("NextToMod", new JsonObject
+				CaseObject("NextToMod", new JsonObject
 				{
 					["ModName"] = new JsonObject
 					{
@@ -156,6 +156,14 @@ public static class FeedSchema
 						["description"] = "Position relative to the named mod as displayed in Mod Organizer. Below has higher priority.",
 					},
 				}));
+		}
+
+		if (info.Type == typeof(ModComponentDefaultChoice))
+		{
+			return Cases(
+				CaseObject(nameof(ModComponentDefaultChoice.Nothing), new JsonObject()),
+				CaseObject(nameof(ModComponentDefaultChoice.Install), new JsonObject()),
+				CaseObject(nameof(ModComponentDefaultChoice.NotInstall), new JsonObject()));
 		}
 
 		// The feed graph is acyclic. Inline repeated types so every subtree is a standalone schema.
@@ -231,7 +239,7 @@ public static class FeedSchema
 
 	private static JsonNode Case(string name, JsonTypeInfo info) => WithDiscriminator(name, info.GetJsonSchemaAsNode(Options));
 
-	private static JsonNode Placement(string name, JsonObject properties)
+	private static JsonNode CaseObject(string name, JsonObject properties)
 	{
 		var required = new JsonArray();
 		foreach (var property in properties)

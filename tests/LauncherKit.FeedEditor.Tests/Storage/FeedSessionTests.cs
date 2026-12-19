@@ -127,6 +127,27 @@ public sealed class FeedSessionTests
 	}
 
 	[Test]
+	public async Task SignInAsync_MalformedDefaultChoiceInStoredFeed_ThrowsStorageExceptionAndStaysSignedOut()
+	{
+		// Arrange
+		var mocker = CreateMocker();
+		var storedFeed = """{ "InstallComponents": [{ "Id": "c", "Kind": "Mod", "ModName": "Mod", "DefaultChoice": {} }] }""";
+		SetupStoredFeed(mocker, cacheControl: null, storedFeed);
+		using var sut = mocker.CreateInstance<FeedSession>();
+
+		// Act & Assert
+		Assert.That(
+			async () => await sut.SignInAsync("key", "secret", CancellationToken.None),
+			Throws.TypeOf<FeedStorageException>().With.Message.Contains($"{Bucket}/{FeedKey}"));
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.IsSignedIn, Is.False);
+			Assert.That(sut.Feed, Is.Null);
+		});
+		mocker.GetMock<IAmazonS3>().Verify(x => x.Dispose(), Times.Once);
+	}
+
+	[Test]
 	public async Task RefreshObjectKeysAsync_FileUploadedAfterSignIn_AddsKeyAndKeepsEdits()
 	{
 		// Arrange
@@ -410,7 +431,7 @@ public sealed class FeedSessionTests
 		return mocker;
 	}
 
-	private static void SetupStoredFeed(AutoMocker mocker, string? cacheControl)
+	private static void SetupStoredFeed(AutoMocker mocker, string? cacheControl, string? storedJson = null)
 	{
 		var client = mocker.GetMock<IAmazonS3>();
 		client.Setup(x => x.GetObjectAsync(
@@ -420,7 +441,7 @@ public sealed class FeedSessionTests
 				var response = new GetObjectResponse
 				{
 					ETag = ETag,
-					ResponseStream = new MemoryStream(Encoding.UTF8.GetBytes(FeedFixtures.StoredFeedJson())),
+					ResponseStream = new MemoryStream(Encoding.UTF8.GetBytes(storedJson ?? FeedFixtures.StoredFeedJson())),
 				};
 				response.Headers.ContentType = "application/json; charset=utf-8";
 				response.Headers.CacheControl = cacheControl;

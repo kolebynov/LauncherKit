@@ -4,6 +4,7 @@ using LauncherKit.Core.Feed;
 using LauncherKit.Core.Feed.Install;
 using LauncherKit.Core.Feed.Modpacks;
 using LauncherKit.Core.Feed.Mods;
+using LauncherKit.Infrastructure;
 
 namespace LauncherKit.Core.Tests.Feed;
 
@@ -243,6 +244,55 @@ public sealed class FeedValidatorTests
 		Assert.That(() => FeedValidator.Validate(feed), Throws.Nothing);
 	}
 
+	[Test]
+	public void Validate_ModComponentWithoutDefaultChoice_RejectsFeed()
+	{
+		// Arrange
+		var mods = new[] { Mod("A", "mods") };
+		var component = ModComponent("A", defaultChoice: null);
+		var feed = With(mods: mods, components: [component]);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed), Throws.TypeOf<InvalidDataException>());
+	}
+
+	[Test]
+	public void Validate_ModChoiceComponentWithDefaultChoice_RejectsFeed()
+	{
+		// Arrange
+		var mods = new[] { Mod("A", "mods") };
+		var component = new InstallComponent
+		{
+			Id = "choice", Kind = InstallComponentKind.ModChoice,
+			DefaultChoice = ModComponentDefaultChoice.Nothing.Instance,
+			Options = [new ModChoiceOption { ModName = "A" }],
+			Title = new() { ["ru"] = "T" }, Description = new() { ["ru"] = "D" },
+			SupportedModpackVersion = VersionRange.Parse("[1.0.0,)"),
+		};
+		var feed = With(mods: mods, components: [component]);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed), Throws.TypeOf<InvalidDataException>());
+	}
+
+	[TestCaseSource(nameof(ModDefaultChoices))]
+	public void Validate_ModComponentWithDefaultChoice_AcceptsFeed(ModComponentDefaultChoice defaultChoice)
+	{
+		// Arrange
+		var mods = new[] { Mod("A", "mods") };
+		var feed = With(mods: mods, components: [ModComponent("A", defaultChoice)]);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed), Throws.Nothing);
+	}
+
+	private static IEnumerable<ModComponentDefaultChoice> ModDefaultChoices() =>
+	[
+		ModComponentDefaultChoice.Nothing.Instance,
+		ModComponentDefaultChoice.Install.Instance,
+		ModComponentDefaultChoice.NotInstall.Instance,
+	];
+
 	private static InstallAction.SelectChoices Choices(params string[] optionIds) =>
 		new(new LocalizedText { ["ru"] = "Title" },
 		[
@@ -354,6 +404,12 @@ public sealed class FeedValidatorTests
 	private static InstallComponent ModChoice(params ModChoiceOption[] options) => new()
 	{
 		Id = "choice", Kind = InstallComponentKind.ModChoice, Options = options,
+		Title = new() { ["ru"] = "T" }, Description = new() { ["ru"] = "D" }, SupportedModpackVersion = VersionRange.Parse("[1.0.0,)"),
+	};
+
+	private static InstallComponent ModComponent(string modName, ModComponentDefaultChoice? defaultChoice) => new()
+	{
+		Id = "mod-component", Kind = InstallComponentKind.Mod, ModName = modName, DefaultChoice = defaultChoice,
 		Title = new() { ["ru"] = "T" }, Description = new() { ["ru"] = "D" }, SupportedModpackVersion = VersionRange.Parse("[1.0.0,)"),
 	};
 

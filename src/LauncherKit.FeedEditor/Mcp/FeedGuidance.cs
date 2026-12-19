@@ -104,8 +104,10 @@ internal sealed class FeedGuidance
 		**Modpack components ignore dependency resolution.** Do not assume a component gets the same prerequisites.
 		On full installation, `InstallComponents` are filtered by the final patched modpack version, offered in
 		ascending `Order` (feed order breaks ties), then installed if selected in that order after the patches.
-		`Mod` offers install or skip; `ModChoice` offers one of its ordered options or none, with at most one default.
-		Keep mods of an exclusive category in a single component. Component IDs and category IDs are stable references;
+		`Mod` offers install or skip and requires `DefaultChoice` (`{"$type":"Nothing"|"Install"|"NotInstall"}`,
+		where `Nothing` preselects neither option so the user must choose before continuing); `ModChoice` omits
+		`DefaultChoice` and offers one of its ordered options or none, with at most one default. Keep mods of an
+		exclusive category in a single component. Component IDs and category IDs are stable references;
 		`ModCategories` order and `Mods` order within each category control display, not installation priority.
 		""";
 

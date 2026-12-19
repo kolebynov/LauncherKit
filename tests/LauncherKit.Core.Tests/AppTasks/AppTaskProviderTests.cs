@@ -749,6 +749,7 @@ public sealed class AppTaskProviderTests
 			new InstallComponent
 			{
 				Id = "EnglishVoices", Kind = InstallComponentKind.Mod, ModName = "Voices",
+				DefaultChoice = ModComponentDefaultChoice.Nothing.Instance,
 				Title = new LocalizedText { ["ru"] = "Английская озвучка" },
 				Description = new LocalizedText { ["ru"] = "Установить английскую озвучку вместе со сборкой?" },
 				SupportedModpackVersion = VersionRange.Parse(voicesRange), Order = 0,

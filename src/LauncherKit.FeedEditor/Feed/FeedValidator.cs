@@ -91,10 +91,12 @@ public static class FeedValidator
 			{
 				case InstallComponentKind.ModChoice:
 					if (component.ModName is not null) errors.Add(location, "Выбор мода не должен ссылаться на отдельный мод.");
+					if (component.DefaultChoice is not null) errors.Add(location, "Выбор мода не должен задавать выбор по умолчанию.");
 					ModChoice(errors, location, component, feed);
 					break;
 				case InstallComponentKind.Mod:
 					if (!feed.Mods.Any(x => x.Name == component.ModName)) errors.Add(location, "Указанный мод отсутствует в фиде.");
+					if (component.DefaultChoice is null) errors.Add($"{location} › Выбор по умолчанию", "Выберите вариант по умолчанию.");
 					if (component.Options.Count > 0) errors.Add(location, "Компонент мода не должен содержать вариантов.");
 					break;
 				default:

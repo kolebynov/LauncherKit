@@ -15,9 +15,18 @@ public static class FeedJson
 	};
 
 	/// <exception cref="JsonException">The JSON is not a valid feed.</exception>
-	public static FeedModel Deserialize(string json) =>
-		JsonSerializer.Deserialize(json, Options.GetTypeInfo<FeedModel>())
-		?? throw new JsonException("The feed must be a JSON object.");
+	public static FeedModel Deserialize(string json)
+	{
+		try
+		{
+			return JsonSerializer.Deserialize(json, Options.GetTypeInfo<FeedModel>())
+				?? throw new JsonException("The feed must be a JSON object.");
+		}
+		catch (NotSupportedException e)
+		{
+			throw new JsonException(e.Message, e);
+		}
+	}
 
 	public static string Serialize(FeedModel feed) => JsonSerializer.Serialize(feed, Options.GetTypeInfo<FeedModel>());
 
