@@ -1,4 +1,5 @@
 using NuGet.Versioning;
+using LauncherKit.Core.AppTasks;
 using LauncherKit.Core.Feed;
 using LauncherKit.Core.Feed.Modpacks;
 using LauncherKit.Core.Services.Abstractions;
@@ -73,6 +74,29 @@ public sealed class UpdateProviderTests
 		// Assert
 		Assert.That(result, Is.Not.Null);
 		return result!.SupportsNewModpackVersions;
+	}
+
+	[TestCase("0.0.0-dev")]
+	[TestCase("0.0.0")]
+	public async Task GetModpackUpdateInfo_NoInstalledModpack_OffersInitialInstall(string version)
+	{
+		// Arrange
+		var modpack = Modpack(version, version);
+		var mocker = CreateModpackMocker(null, modpack);
+		var task = new AppTask("Install", new AppTaskDescription.Custom("Install"), _ => [], [], null);
+		mocker.GetMock<IAppTaskProvider>()
+			.Setup(x => x.CreateInstallModpackTask(modpack, Array.Empty<ModpackPatchFeedItem>(), CancellationToken.None))
+			.ReturnsAsync(task);
+		var sut = mocker.CreateInstance<UpdateProvider>();
+
+		// Act
+		var result = await sut.GetModpackUpdateInfo(CancellationToken.None);
+
+		// Assert
+		Assert.That(result, Is.Not.Null);
+		Assert.That(result.IsInitialInstall, Is.True);
+		Assert.That(result.Version, Is.EqualTo(modpack.Version));
+		Assert.That(result.UpdateAppTask, Is.SameAs(task));
 	}
 
 	[Test]

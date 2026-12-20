@@ -33,7 +33,7 @@ public sealed class UpdateProvider : IUpdateProvider
 			return null;
 		}
 
-		var hasMajorUpdate = newestModpack.InitialVersion > (installedModpackVersion ?? new NuGetVersion(0, 0, 0));
+		var hasMajorUpdate = installedModpackVersion == null || newestModpack.InitialVersion > installedModpackVersion;
 		var versionToInstall = hasMajorUpdate ? newestModpack.Version : installedModpackVersion!;
 		var patchesToInstall = newestModpack.Patches?.Where(x => x.Version > versionToInstall).OrderBy(x => x.Version).ToArray() ?? [];
 		var updateAppTasks = new List<AppTask>();
