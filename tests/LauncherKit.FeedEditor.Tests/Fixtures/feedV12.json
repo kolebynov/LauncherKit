@@ -12,7 +12,8 @@
           "Version": "3.1.6",
           "RequireNewGame": false,
           "DownloadInfo": {
-            "S3Path": "Modpack/3.0/Example Modpack Patch [3.1.6].7z"
+            "S3Path": "Modpack/3.0/Example Modpack Patch [3.1.6].7z",
+            "Hash": "FC66FA4919339F6C90F0E90E85A8BDEFEE2FB9912FEC7A58F761479FE7017DB0"
           },
           "InstallSteps": [
             {
@@ -38,7 +39,8 @@
           "Version": "3.1.5",
           "RequireNewGame": false,
           "DownloadInfo": {
-            "S3Path": "Modpack/3.0/Example Modpack Patch [3.1.5].7z"
+            "S3Path": "Modpack/3.0/Example Modpack Patch [3.1.5].7z",
+            "Hash": "97DAC002152734B7A0B79E3AC29219E5D325A2FBCDC1ED216D5087DED1D009C4"
           },
           "InstallSteps": [
             {
@@ -63,14 +65,16 @@
           "Version": "3.1.4",
           "RequireNewGame": false,
           "DownloadInfo": {
-            "S3Path": "Modpack/3.0/Example Modpack Patch [3.1.4].7z"
+            "S3Path": "Modpack/3.0/Example Modpack Patch [3.1.4].7z",
+            "Hash": "29BB13E74D5D9914B333AA01DE2889CA483A193585AEB1C3BDCFD8DE3C211AC3"
           }
         },
         {
           "Version": "3.1.3",
           "RequireNewGame": true,
           "DownloadInfo": {
-            "S3Path": "Modpack/3.0/Example Modpack Patch [3.1.3].7z"
+            "S3Path": "Modpack/3.0/Example Modpack Patch [3.1.3].7z",
+            "Hash": "184CF5F986E57ABE5F3FD648B00EE34D6B2BAE7AE25824CAE6BC784C71A17ABB"
           },
           "InstallSteps": [
             {
@@ -94,7 +98,8 @@
         {
           "Version": "3.1.2",
           "DownloadInfo": {
-            "S3Path": "Modpack/3.0/Example Modpack Patch [3.1.2].7z"
+            "S3Path": "Modpack/3.0/Example Modpack Patch [3.1.2].7z",
+            "Hash": "107E154984C33731642F7986F30F3ED6A1F874067DB76581B0E56F8665B43963"
           },
           "InstallSteps": [
             {
@@ -121,7 +126,8 @@
         {
           "Version": "3.1.1",
           "DownloadInfo": {
-            "S3Path": "Modpack/3.0/Example Modpack Patch [3.1.1].7z"
+            "S3Path": "Modpack/3.0/Example Modpack Patch [3.1.1].7z",
+            "Hash": "B019A310B09499A84CAF6AB6EFE2F9B56C8EE4B10D67D96216DB082E3B11207E"
           }
         }
       ]
@@ -157,60 +163,70 @@
     "1D1676533FB6BBD74084A85CB66B4E06AA565104D418875B5B2D6E0C723C5DBE": "[3.0.0-beta.1, 9.0.0]"
   },
   "SevenZipDownloadInfo": {
-    "S3Path": "7z.zip"
+    "S3Path": "7z.zip",
+    "Hash": "DFC87A861CA567A2DB088F486E85137710302C22E0335E470208FEE2A9EDA892"
   },
   "Launchers": [
     {
       "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.19.1.exe"
+        "S3Path": "Launchers/Launcher_1.19.1.exe",
+        "Hash": "E52A65E70C241452B46F4F7C75D6DF6AC2602A71FB9FE487E63DC2C793163C42"
       },
       "Version": "1.19.1"
     },
     {
       "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.19.0.exe"
+        "S3Path": "Launchers/Launcher_1.19.0.exe",
+        "Hash": "8E35DAFF9495D042672717038A5C73D31ABFC305FA8492CD5FF7E1F51368F07A"
       },
       "Version": "1.19.0"
     },
     {
       "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.18.0.exe"
+        "S3Path": "Launchers/Launcher_1.18.0.exe",
+        "Hash": "4EDB90C21E7A0779AAF8F60FB35E110A9C7A66557716A0C46ABC81DE0A9487E2"
       },
       "Version": "1.18.0"
     },
     {
       "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.17.0.exe"
+        "S3Path": "Launchers/Launcher_1.17.0.exe",
+        "Hash": "88BF7BE2C6A5206A38F9B5731D570F8191CBC1921BDE50A22DE42A29133FC056"
       },
       "Version": "1.17.0"
     },
     {
       "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.16.0.exe"
+        "S3Path": "Launchers/Launcher_1.16.0.exe",
+        "Hash": "FAB8D32DE295816775080E4161D660CB9A8C5C7A287A964D442BE13E00F4D1A9"
       },
       "Version": "1.16.0"
     },
     {
       "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.15.3.exe"
+        "S3Path": "Launchers/Launcher_1.15.3.exe",
+        "Hash": "CB0DF6AA7A503A055827158C46B145ECEBAA799DEB9B5BDC6E73C0AE532EEBD3"
       },
       "Version": "1.15.3"
     },
     {
       "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.15.2.exe"
+        "S3Path": "Launchers/Launcher_1.15.2.exe",
+        "Hash": "56D79C0D1005B7ED7779EA91FB3DD3DB0CA5131E0AEC49F41B342344CE3E56B7"
       },
       "Version": "1.15.2"
     },
     {
       "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.15.1.exe"
+        "S3Path": "Launchers/Launcher_1.15.1.exe",
+        "Hash": "2C490B13BAA0688320BE8EF5C35DB7E350E5DDDCC2427E84B135E9AFB50E4B35"
       },
       "Version": "1.15.1"
     },
     {
       "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.15.0.exe"
+        "S3Path": "Launchers/Launcher_1.15.0.exe",
+        "Hash": "75D2FFCA12C315D790C07C9F91E0862AEBCB4BC5E8BC0704FCF7E7635DFC6180"
       },
       "Version": "1.15.0"
     }
@@ -383,7 +399,8 @@
                 {
                   "$type": "ExtractArchive",
                   "DownloadInfo": {
-                    "S3Path": "MDGraphicsLite/1.17.0/MD's Graphics Lite - Part 2 [1.17.0].7z"
+                    "S3Path": "MDGraphicsLite/1.17.0/MD's Graphics Lite - Part 2 [1.17.0].7z",
+                    "Hash": "B68CD3B726CB13FB4A78F3AFA08B940BDCF3F21B0C7A54AC4975A0690CEA4FD6"
                   },
                   "DestinationPath": ""
                 }
@@ -451,7 +468,8 @@
                 {
                   "$type": "ExtractArchive",
                   "DownloadInfo": {
-                    "S3Path": "MDGraphicsFull/1.17.0/MD's Graphics Full - Part 2 [1.17.0].7z"
+                    "S3Path": "MDGraphicsFull/1.17.0/MD's Graphics Full - Part 2 [1.17.0].7z",
+                    "Hash": "6BE1706D776C6D3E4C61641520F686448D218BCE51B713FAD4AAD6F0FE93CCD7"
                   },
                   "DestinationPath": ""
                 }
@@ -496,7 +514,8 @@
         {
           "Version": "1.0.0",
           "ArchiveDownloadInfo": {
-            "S3Path": "SingleArchive/1.0.0/Single Archive Graphics [1.0.0].7z"
+            "S3Path": "SingleArchive/1.0.0/Single Archive Graphics [1.0.0].7z",
+            "Hash": "0199EA22DAE42CEFECC2A420F9999D779B21424F680B25A3436825B39FE07BF5"
           },
           "InstallSteps": [
             {
@@ -526,7 +545,8 @@
       "Items": [
         {
           "ArchiveDownloadInfo": {
-            "S3Path": "Mods/WispShelter/WispShelter_1.1.5.zip"
+            "S3Path": "Mods/WispShelter/WispShelter_1.1.5.zip",
+            "Hash": "035E144B59E3F4B3013B6B32E89782AE503FE3E5015FDEE3E3B703C5BEB5562E"
           },
           "InstallSteps": [
             {
@@ -547,7 +567,8 @@
         },
         {
           "ArchiveDownloadInfo": {
-            "S3Path": "Mods/WispShelter/WispShelter_1.1.2.zip"
+            "S3Path": "Mods/WispShelter/WispShelter_1.1.2.zip",
+            "Hash": "625D6953BDA5B8466289D3BC38DAD999EEF1DBD8D6C7E3ED42953A41A3AD05F4"
           },
           "InstallSteps": [
             {
@@ -582,7 +603,8 @@
       "Items": [
         {
           "ArchiveDownloadInfo": {
-            "S3Path": "Mods/WispRoguelike/WispRoguelike_1.3.2.zip"
+            "S3Path": "Mods/WispRoguelike/WispRoguelike_1.3.2.zip",
+            "Hash": "6955337518D6F2E13735718FCE22E900C5E1E03F3955A22583682CE7FD487700"
           },
           "InstallSteps": [
             {
@@ -678,7 +700,8 @@
         },
         {
           "ArchiveDownloadInfo": {
-            "S3Path": "Mods/WispRoguelike/WispRoguelike_1.2.0.zip"
+            "S3Path": "Mods/WispRoguelike/WispRoguelike_1.2.0.zip",
+            "Hash": "B17D0A24D2645FACEF70D2A641E56D1653C9DEF20C834A3F6631DFA54A97B2B2"
           },
           "InstallSteps": [
             {
@@ -792,7 +815,8 @@
           "SupportedModpackVersion": "[3.1.0, 3.2.0)",
           "Version": "1.4.2",
           "ArchiveDownloadInfo": {
-            "S3Path": "Mods/MKO/MKO_1.4.2.7z"
+            "S3Path": "Mods/MKO/MKO_1.4.2.7z",
+            "Hash": "B3AC8C78BC3B7A00681170146071EDFAE9A707FCE12D9B5128D3E8E3602750E7"
           },
           "InstallSteps": [
             {
@@ -808,7 +832,8 @@
                 {
                   "$type": "ExtractArchive",
                   "DownloadInfo": {
-                    "S3Path": "Mods/MKO/MKO_1.4.2.7z"
+                    "S3Path": "Mods/MKO/MKO_1.4.2.7z",
+                    "Hash": "B3AC8C78BC3B7A00681170146071EDFAE9A707FCE12D9B5128D3E8E3602750E7"
                   },
                   "DestinationPath": "[Modpack] Mod Organizer"
                 },
@@ -822,7 +847,8 @@
                 {
                   "$type": "MergePlugins",
                   "DownloadInfo": {
-                    "S3Path": "Mods/MKO/MKO_1.4.2_plugins.txt"
+                    "S3Path": "Mods/MKO/MKO_1.4.2_plugins.txt",
+                    "Hash": "A0F6C9BFCBE6C4625CF2064F0272782AFDB0A541577499E96986120621BEC3E5"
                   }
                 }
               ]
@@ -885,7 +911,8 @@
     {
       "Id": "directx9",
       "DownloadInfo": {
-        "S3Path": "Prerequisites/dxwebsetup.exe"
+        "S3Path": "Prerequisites/dxwebsetup.exe",
+        "Hash": "5A54E11428A4C07655F4B1DCBC912E6D1799C1D17625C9EC6D365302AF436632"
       },
       "Arguments": "/silent"
     }

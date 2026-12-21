@@ -24,8 +24,7 @@ public sealed class FeedEndpointTests
 	private const string ETag = "\"v1\"";
 	private const string Edit = """
 		[{"op":"test","path":"/Mods/3/Name","value":"WispShelter"},
-		 {"op":"add","path":"/Mods/3/DisplayName/en","value":"Wisp Shelter"},
-		 {"op":"remove","path":"/SkyrimDownloadInfo/Hash"}]
+		 {"op":"add","path":"/Mods/3/DisplayName/en","value":"Wisp Shelter"}]
 		""";
 
 	[TestCase("https", null, null, HttpStatusCode.Unauthorized)]
@@ -140,23 +139,70 @@ public sealed class FeedEndpointTests
 		Assert.That(result["etag"]!.GetValue<string>(), Is.EqualTo("\"v2\""));
 		Assert.That(result["value"]!["en"]!.GetValue<string>(), Is.EqualTo("Wisp Shelter"));
 		feed["Mods"]![3]!["DisplayName"]!["en"] = "Wisp Shelter";
-		feed["SkyrimDownloadInfo"]!.AsObject().Remove("Hash");
 		Assert.That(JsonNode.DeepEquals(JsonNode.Parse(json), feed), Is.True);
-		var runtimeFeed = JsonSerializer.Deserialize(json, SourceGeneratedJsonContext.Default.FeedData)!;
-		Assert.That(runtimeFeed.SkyrimDownloadInfo.Hash, Is.Null);
 		storage.Verify(x => x.PutObjectAsync(It.IsAny<PutObjectRequest>(), It.IsAny<CancellationToken>()), Times.Once);
 	}
 
 	[TestCase("/SkyrimDownloadInfo/Hash", "")]
 	[TestCase("/SkyrimDownloadInfo/Hash", "   ")]
+	[TestCase("/SkyrimDownloadInfo/Hash", "ABC")]
+	[TestCase("/SkyrimDownloadInfo/Hash", "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG")]
 	[TestCase("/Mods/0/Items/0/ArchiveDownloadInfo/Hash", " 095E636082E0034D104ADAEFAF865A5514780DE76354DE65BECE768D9E3406B9 ")]
-	public async Task Patch_HashWouldBeNormalizedByEditor_RejectsPreviewAndSave(string path, string hash)
+	public async Task Patch_InvalidHash_RejectsPreviewAndSave(string path, string hash)
 	{
 		var mocker = new AutoMocker(MockBehavior.Strict);
 		var storage = SetupStorage(mocker, () => (FeedFixtures.StoredFeedJson(), ETag));
 		await using var app = await Start(mocker);
 		await using var client = await Connect(app);
-		var patch = Patch($$"""[{"op":"add","path":"{{path}}","value":"{{hash}}"}]""");
+		var patch = Patch($$"""[{"op":"replace","path":"{{path}}","value":"{{hash}}"}]""");
+
+		foreach (var dryRun in new[] { true, false })
+		{
+			patch["dryRun"] = dryRun;
+			var result = await client.CallToolAsync("patch_feed", patch);
+			Assert.That(result.IsError, Is.True);
+			Assert.That(Text(result), Does.Contain("SHA-256").IgnoreCase.Or.Contain("hexadecimal").IgnoreCase);
+		}
+
+		storage.Verify(x => x.PutObjectAsync(It.IsAny<PutObjectRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+	}
+
+	[TestCase("/SkyrimDownloadInfo/Hash")]
+	[TestCase("/Launchers/0/DownloadInfo/Hash")]
+	[TestCase("/Modpacks/0/DownloadInfo/Hash")]
+	[TestCase("/Modpacks/0/Patches/0/DownloadInfo/Hash")]
+	[TestCase("/Mods/0/Items/0/ArchiveDownloadInfo/Hash")]
+	[TestCase("/Mods/0/Items/0/InstallSteps/0/Actions/2/DownloadInfo/Hash")]
+	[TestCase("/Mods/5/Items/0/InstallSteps/0/Actions/3/DownloadInfo/Hash")]
+	[TestCase("/Prerequisites/0/DownloadInfo/Hash")]
+	public async Task Patch_RemovingRequiredDownloadHash_RejectsPreviewAndSave(string path)
+	{
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var storage = SetupStorage(mocker, () => (FeedFixtures.StoredFeedJson(), ETag));
+		await using var app = await Start(mocker);
+		await using var client = await Connect(app);
+		var patch = Patch($$"""[{"op":"remove","path":"{{path}}"}]""");
+
+		foreach (var dryRun in new[] { true, false })
+		{
+			patch["dryRun"] = dryRun;
+			var result = await client.CallToolAsync("patch_feed", patch);
+			Assert.That(result.IsError, Is.True);
+			Assert.That(Text(result), Does.Contain("Hash"));
+		}
+
+		storage.Verify(x => x.PutObjectAsync(It.IsAny<PutObjectRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+	}
+
+	[TestCase("""[{"op":"replace","path":"/Launchers/0/DownloadInfo","value":{"S3Path":"Launchers/new.exe"}}]""")]
+	[TestCase("""[{"op":"add","path":"/Mods/0/Items/0/InstallSteps/0/Actions/-","value":{"$type":"InstallMod","DownloadInfo":{"S3Path":"Mods/a.7z"},"ModName":"A"}}]""")]
+	public async Task Patch_OmittingHashFromNewDownload_RejectsPreviewAndSave(string operations)
+	{
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var storage = SetupStorage(mocker, () => (FeedFixtures.StoredFeedJson(), ETag));
+		await using var app = await Start(mocker);
+		await using var client = await Connect(app);
+		var patch = Patch(operations);
 
 		foreach (var dryRun in new[] { true, false })
 		{
@@ -166,6 +212,42 @@ public sealed class FeedEndpointTests
 		}
 
 		storage.Verify(x => x.PutObjectAsync(It.IsAny<PutObjectRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+	}
+
+	[Test]
+	public async Task Patch_LegacyFeedMissingHash_RemainsReadableAndRepairsWithValidHash()
+	{
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var feed = JsonNode.Parse(FeedFixtures.StoredFeedJson())!;
+		feed["Modpacks"]![0]!["Patches"]![0]!["DownloadInfo"]!.AsObject().Remove("Hash");
+		var json = feed.ToJsonString();
+		var storage = SetupStorage(mocker, () => (json, ETag));
+		storage.Setup(x => x.PutObjectAsync(It.Is<PutObjectRequest>(r => r.IfMatch == ETag), It.IsAny<CancellationToken>()))
+			.ReturnsAsync((PutObjectRequest request, CancellationToken _) =>
+			{
+				json = request.ContentBody;
+				return new PutObjectResponse { ETag = "\"v2\"" };
+			});
+		await using var app = await Start(mocker);
+		await using var client = await Connect(app);
+		const string path = "/Modpacks/0/Patches/0/DownloadInfo/Hash";
+		const string hash = "fc66fa4919339f6c90f0e90e85a8bdefee2fb9912fec7a58f761479fe7017db0";
+
+		var read = Success(await client.CallToolAsync("read_feed", new Dictionary<string, object?> { ["path"] = "/Modpacks/0/Patches/0/DownloadInfo" }));
+		Assert.That(read["value"]!.AsObject().ContainsKey("Hash"), Is.False);
+		var patch = Patch($$"""[{"op":"add","path":"{{path}}","value":"{{hash}}"}]""");
+		patch["dryRun"] = true;
+		var preview = Success(await client.CallToolAsync("patch_feed", patch));
+		Assert.That(preview["saved"]!.GetValue<bool>(), Is.False);
+		Assert.That(preview["preview"]!["Modpacks"]![0]!["Patches"]![0]!["DownloadInfo"]!["Hash"]!.GetValue<string>(), Is.EqualTo(hash));
+		storage.Verify(x => x.PutObjectAsync(It.IsAny<PutObjectRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+
+		patch.Remove("dryRun");
+		var saved = Success(await client.CallToolAsync("patch_feed", patch));
+
+		Assert.That(saved["saved"]!.GetValue<bool>(), Is.True);
+		Assert.That(JsonNode.Parse(json)!["Modpacks"]![0]!["Patches"]![0]!["DownloadInfo"]!["Hash"]!.GetValue<string>(), Is.EqualTo(hash));
+		storage.Verify(x => x.PutObjectAsync(It.IsAny<PutObjectRequest>(), It.IsAny<CancellationToken>()), Times.Once);
 	}
 
 	[TestCase("""[{"op":"replace","path":"/Mods/0/Items/0/InstallSteps/0/Actions/0","value":{"$type":"ActivateMods","$id":"1","Activate":false,"Mods":["MD's Graphics Lite"]}}]""")]
