@@ -69,7 +69,7 @@ public sealed class DownloadInfoModel : FeedEntity
 	[Description("Bucket-relative object key of the download, not a URL or local path.")]
 	public string S3Path { get; set; } = string.Empty;
 
-	[Description("Required SHA-256 of the downloaded bytes, 64 hexadecimal digits. Replace a stale hash when the file changes; never invent one or use an ETag.")]
+	[Description("SHA-256 of the downloaded bytes, exactly 64 hexadecimal digits with no whitespace. Required by MCP authoring (preview/save); optional in the browser editor and launcher. Replace a stale hash when the file changes; never invent one or use an ETag.")]
 	public string? Hash
 	{
 		get;

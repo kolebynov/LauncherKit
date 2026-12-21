@@ -29,21 +29,35 @@ internal sealed class FeedGuidance
 
 		- `InstallMod`: download `DownloadInfo` and install an additional mod as `ModName`, not the main mod again.
 		  Like the main archive, a root FOMOD configuration prompts the user; otherwise the archive is extracted whole.
-		  This is not a request to resolve a feed mod's version or dependencies.
-		- `SelectRequiredMod`: pick one installed mod from `Mods`, using an active one without prompting when possible.
-		  Publishes its name under `SelectedMod`. This does not install a missing requirement.
-		- `SelectChoices`: show a localized `Title` and one or more pages (`Steps`) on each installation.
+		  Places and activates the mod and its plugins. This does not resolve feed mod versions or dependencies;
+		  a dependency retained during replacement may be reused.
+		- `SelectRequiredMod`: pick one installed mod from `Mods`, using an active match without prompting when one
+		  exists; otherwise prompt among the installed alternatives and fail when none is installed. Publishes the
+		  chosen name under `SelectedMod` without installing or activating anything.
+		- `SelectChoices`: show a localized `Title` and one or more pages (`Steps`) on every installation.
 		  Give each page a localized `Title`, `SelectionMode` (`Any`, `AtLeastOne`, `AtMostOne`, `ExactlyOne`, `All`)
 		  and nonempty `Options`. Each option has an `Id` and localized `Name`. `IsSelectedByDefault` preselects;
 		  `IsRequired` prevents deselection. Require at most one on single-select pages. Every option ID publishes
-		  the string `"true"` or `"false"`. Published keys must be unique across all actions and pages in the step.
-		- `ActivateMods` / `ActivatePlugins`: set `Activate` to true or false for the named `Mods` or `Plugins` in the selected profile.
-		- `ChangeProfile`: select `ProfileName` before actions meant for that profile.
-		- `MergePlugins`: download a `plugins.txt` via `DownloadInfo`. Listed plugins get its relative order and
-		  activation state (`*` means active); unlisted plugins keep their relative order. Do not list a plugin twice.
-		- `ExtractArchive`: extract `DownloadInfo` into `DestinationPath` relative to Skyrim (`""` for Skyrim itself).
-		- `RemoveFileSystemItem`: delete files or directories in `Paths` order, relative to Skyrim. Missing paths
-		  are skipped. A failed deletion stops installation unless `FailOnFailedDelete` is false.
+		  the string `"true"` or `"false"`; option IDs must be unique across all actions and pages in the step.
+		- `ActivateMods`: set `Activate` to true or false for the named installed `Mods` in the selected profile.
+		  Enabling a mod also activates its plugins. Rollback applies the opposite state, not a snapshot.
+		- `ActivatePlugins`: set `Activate` to true or false for the named existing `Plugins` in the selected profile's
+		  `plugins.txt`; missing plugins are skipped. Rollback applies the opposite state, not a snapshot.
+		- `ChangeProfile`: select an existing `ProfileName` before actions meant for that profile; rollback returns to
+		  the modpack profile.
+		- `MergePlugins`: download a `plugins.txt` via `DownloadInfo` and merge its relative order and enabled state
+		  (`*` means active) into the selected profile's `plugins.txt`. Missing listed plugins can be added, unlisted
+		  plugins keep their relative order, and `loadorder.txt` is rebuilt. Do not list a plugin twice.
+		- `ExtractArchive`: extract `DownloadInfo` whole into `DestinationPath` relative to Skyrim, overwriting existing
+		  files when present; `""` means the Skyrim directory itself.
+		- `RemoveFileSystemItem`: delete mixed literal files and directories in `Paths` order, relative to Skyrim.
+		  Directories are deleted recursively and missing paths are skipped. A failed deletion stops installation
+		  unless `FailOnFailedDelete` is false; false continues with the remaining paths and does not suppress invalid
+		  paths. Never target the Skyrim root.
+		Neither `RemoveFileSystemItem` paths nor `ExtractArchive` `DestinationPath` accept rooted paths or `..` at
+		runtime. Restoring deletions, extractions and plugin merges requires backups from a `CanRollback` step;
+		modpack patches never roll back. These actions do not validate that a path is nonempty or not the root at
+		schema time: choose safe literal paths.
 
 		## Branch on an earlier step
 
@@ -185,8 +199,11 @@ internal sealed class FeedGuidance
 		- `S3Path` is also relative to the bucket root, not to the feed file or Skyrim. Use distinct filenames for
 		  distinct downloads. When published bytes change, use a new basename (the last path segment). The launcher
 		  caches completed downloads by basename, so changing only the directory or `Hash` can reuse the old bytes.
-		  Every download info (`DownloadInfo`) requires `Hash`: the file's actual SHA-256, exactly 64 hex digits with no
-		  whitespace. Never invent a hash, leave it blank or use an ETag; verify the existing asset independently.
+		  MCP authoring requires both `S3Path` and `Hash` on every download info (`DownloadInfo`): preview and save
+		  reject the whole feed while any download info omits a valid hash. `Hash` is the file's actual SHA-256,
+		  exactly 64 ASCII hex digits with no whitespace. The browser editor and launcher still accept legacy
+		  downloads without a hash, so use MCP only to repair such feeds by adding each real hash before saving.
+		  Never invent a hash, leave it blank or use an ETag; verify the existing asset independently.
 		  Non-download assets such as logos and Markdown paths are path-only and have no `Hash` or `Size` in the feed.
 
 		## Upload a local asset
@@ -207,8 +224,8 @@ internal sealed class FeedGuidance
 		   live to the user separately from stdout: after each part it reports done/total parts, uploaded/total
 		   MiB and average MiB/s for progress, and it also carries errors. Leave stdout unparsed until exit 0.
 		4. Only on exit 0, parse stdout as JSON and check its `S3Path`, uppercase SHA-256 `Hash` and byte `Size`.
-		   Every download info requires `S3Path` and `Hash`; use only `S3Path` for non-download assets. Never put
-		   `Size` in the feed. Uploading does not patch the feed. Preview and save separately. On failure check
+		   Every download info in MCP authoring requires `S3Path` and `Hash`; use only `S3Path` for non-download assets.
+		   Never put `Size` in the feed. Uploading does not patch the feed. Preview and save separately. On failure check
 		   the destination before preparing another ticket; interrupted uploads may already have created the
 		   object.
 

@@ -1,4 +1,7 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using LauncherKit.FeedEditor.Feed;
+using LauncherKit.FeedEditor.Feed.Json;
 using LauncherKit.FeedEditor.Mcp;
 
 namespace LauncherKit.FeedEditor.Tests.Mcp;
@@ -181,11 +184,11 @@ public sealed class FeedSchemaTests
 		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains(field));
 	}
 
-	[TestCase("""{"Paths":["a"],"$type":"RemoveFileSystemItem"}""")]
-	[TestCase("""{"$type":"Unknown"}""")]
-	[TestCase("""{"$type":"ActivateMods","Mods":["x"]}""")]
-	[TestCase("""{"$type":"InstallMod","DownloadInfo":{"S3Path":"x"},"ModName":"m","Placement":{"$type":"NextToMod","ModName":"n","Side":"Left"}}""")]
-	public void Validate_InvalidAction_RejectsAtActionPath(string action)
+	[TestCase("""{"Paths":["a"],"$type":"RemoveFileSystemItem"}""", "Actions")]
+	[TestCase("""{"$type":"Unknown"}""", "Actions")]
+	[TestCase("""{"$type":"ActivateMods","Mods":["x"]}""", "Actions")]
+	[TestCase("""{"$type":"InstallMod","DownloadInfo":{"S3Path":"x","Hash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},"ModName":"m","Placement":{"$type":"NextToMod","ModName":"n","Side":"Left"}}""", "Side")]
+	public void Validate_InvalidAction_RejectsAtActionPath(string action, string expectedField)
 	{
 		var feed = JsonNode.Parse(FeedFixtures.StoredFeedJson())!;
 		feed["Mods"]![0]!["Items"]![0]!["InstallSteps"] = new JsonArray(new JsonObject
@@ -193,7 +196,7 @@ public sealed class FeedSchemaTests
 			["Actions"] = new JsonArray(JsonNode.Parse(action)),
 		});
 
-		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains("Actions"));
+		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains(expectedField));
 	}
 
 	[TestCase("""{"$type":"Unknown"}""")]
@@ -207,4 +210,322 @@ public sealed class FeedSchemaTests
 
 		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains("DefaultChoice"));
 	}
+
+	[TestCase("InstallMod", "FOMOD|activates|does not resolve dependencies|retained|placement")]
+	[TestCase("SelectRequiredMod", "active|installed|fails|SelectedMod|without installing")]
+	[TestCase("SelectChoices", "every installation|true|false|unique")]
+	[TestCase("ActivateMods", "installed|plugins|opposite state")]
+	[TestCase("ActivatePlugins", "existing|missing|opposite state")]
+	[TestCase("RemoveFileSystemItem", "mixed literal|recursively|missing paths|FailOnFailedDelete|does not suppress invalid paths|rooted|'..'|Skyrim root|backup|modpack patches never roll back")]
+	[TestCase("ExtractArchive", "whole|overwriting|empty DestinationPath|rooted|'..'|backup|modpack patches never roll back")]
+	[TestCase("MergePlugins", "relative order|enabled states|can be added|unlisted|loadorder.txt|backup|modpack patches never roll back")]
+	[TestCase("ChangeProfile", "existing|subsequent actions|modpack profile")]
+	public void Get_Action_DescribesItsConcreteSemantics(string action, string requiredPhrases)
+	{
+		var variant = ActionVariant(action);
+
+		Assert.That(variant["description"]?.GetValue<string>(), Is.Not.Null.And.Not.Empty);
+		foreach (var phrase in requiredPhrases.Split('|'))
+		{
+			Assert.That(variant["description"]!.GetValue<string>(), Does.Contain(phrase).IgnoreCase, phrase);
+		}
+	}
+
+	[Test]
+	public void Get_ActionFields_UseExistingDescriptionConventionAndClarifyLimits()
+	{
+		var removal = ActionVariant("RemoveFileSystemItem")["properties"]!;
+		var extraction = ActionVariant("ExtractArchive")["properties"]!;
+		var merge = ActionVariant("MergePlugins")["properties"]!;
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(removal["Paths"]!["description"]!.GetValue<string>(), Does.Contain("recursively").And.Contain("missing").And.Contain("Never target"));
+			Assert.That(removal["FailOnFailedDelete"]!["description"]!.GetValue<string>(), Does.Contain("default true").And.Contain("does not suppress invalid paths"));
+			Assert.That(extraction["DestinationPath"]!["description"]!.GetValue<string>(), Does.Contain("empty string").And.Contain("rooted").And.Contain("'..'"));
+			Assert.That(merge["DownloadInfo"]!["description"]!.GetValue<string>(), Does.Contain("relative order").And.Contain("unlisted").And.Contain("loadorder.txt"));
+		});
+	}
+
+	[Test]
+	public void Get_StructuralConstraints_AreKeyedByOwningTypeAndProperty()
+	{
+		Assert.Multiple(() =>
+		{
+			Assert.That(FeedSchema.Get("/Mods/0/Items/0/InstallSteps/0/Actions")!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(FeedSchema.Get("/Mods/0/Items/0/InstallSteps/0/Actions/-/Steps")!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(FeedSchema.Get("/Mods/0/Items/0/InstallSteps/0/Actions/-/Steps/-/Options")!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(ActionVariant("SelectRequiredMod")["properties"]!["Mods"]!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(ActionVariant("ActivateMods")["properties"]!["Mods"]!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(ActionVariant("ActivatePlugins")["properties"]!["Plugins"]!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(ActionVariant("RemoveFileSystemItem")["properties"]!["Paths"]!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(FeedSchema.Get("/Mods/0/Items/0/Dependencies/-/Mods")!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(FeedSchema.Get("/Mods/0/Items/0/InstallSteps/0/Condition/StepIndex")!["minimum"]!.GetValue<int>(), Is.EqualTo(0));
+		});
+	}
+
+	[TestCase("/Mods/-/Name")]
+	[TestCase("/Mods/-/CategoryId")]
+	[TestCase("/Mods/-/LogoPath")]
+	[TestCase("/SkyrimDownloadInfo/S3Path")]
+	[TestCase("/Mods/-/Items/-/InstallSteps/-/Condition/Key")]
+	[TestCase("/Mods/-/Items/-/InstallSteps/-/Condition/Value")]
+	[TestCase("/Mods/-/Items/-/InstallSteps/-/Actions/-/ModName")]
+	[TestCase("/Mods/-/Items/-/InstallSteps/-/Actions/-/ProfileName")]
+	[TestCase("/Mods/-/Items/-/InstallSteps/-/Actions/-/Steps/-/Options/-/Id")]
+	public void Get_RequiredNamesIdsPathsAndConditionValues_AreNonBlank(string path)
+	{
+		var schema = FeedSchema.Get(path);
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(schema["type"]!.GetValue<string>(), Is.EqualTo("string"));
+			Assert.That(schema["minLength"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(schema["pattern"]!.GetValue<string>(), Is.EqualTo("\\S"));
+		});
+	}
+
+	[TestCase("/ModCategories/-/Title")]
+	[TestCase("/ModCategories/-/Description")]
+	[TestCase("/Mods/-/DisplayName")]
+	[TestCase("/Mods/-/DescriptionPath")]
+	[TestCase("/Mods/-/Items/-/InstallSteps/-/Actions/-/Steps/-/Options/-/Description")]
+	public void Get_LocalizedMaps_RequireAtLeastOneNonBlankTranslation(string path)
+	{
+		var schema = FeedSchema.Get(path);
+		var entry = schema["additionalProperties"]!;
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(schema["minProperties"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(entry["minLength"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(entry["pattern"]!.GetValue<string>(), Is.EqualTo("\\S"));
+		});
+	}
+
+	[Test]
+	public void Get_OptionalFields_PublishDefaultsAndPreserveRequiredActivateSelectionAndDestination()
+	{
+		var choices = ActionVariant("SelectChoices")["properties"]!["Steps"]!["items"]!;
+		var option = choices["properties"]!["Options"]!["items"]!["properties"]!;
+		var step = FeedSchema.Get("/Mods/0/Items/0/InstallSteps/0")!;
+		var destination = ActionVariant("ExtractArchive")["properties"]!["DestinationPath"]!;
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(ActionVariant("RemoveFileSystemItem")["properties"]!["FailOnFailedDelete"]!["default"]!.GetValue<bool>(), Is.True);
+			Assert.That(step["properties"]!["CanRollback"]!["default"]!.GetValue<bool>(), Is.False);
+			Assert.That(option["IsRequired"]!["default"]!.GetValue<bool>(), Is.False);
+			Assert.That(option["IsSelectedByDefault"]!["default"]!.GetValue<bool>(), Is.False);
+			Assert.That(FeedSchema.Get("/InstallComponents/-/Options/-/IsDefault")!["default"]!.GetValue<bool>(), Is.False);
+			Assert.That(destination["type"]!.GetValue<string>(), Is.EqualTo("string"));
+			Assert.That(destination["pattern"], Is.Null);
+			Assert.That(destination["minLength"], Is.Null);
+			Assert.That(choices["required"]!.AsArray().Select(x => x!.GetValue<string>()), Does.Contain("SelectionMode"));
+			Assert.That(ActionVariant("ActivateMods")["required"]!.AsArray().Select(x => x!.GetValue<string>()), Does.Contain("Activate"));
+			Assert.That(ActionVariant("ActivatePlugins")["required"]!.AsArray().Select(x => x!.GetValue<string>()), Does.Contain("Activate"));
+			Assert.That(ActionVariant("ExtractArchive")["required"]!.AsArray().Select(x => x!.GetValue<string>()), Does.Contain("DestinationPath"));
+		});
+	}
+
+	[TestCase("/SkyrimDownloadInfo")]
+	[TestCase("/SevenZipDownloadInfo")]
+	[TestCase("/Launchers/-/DownloadInfo")]
+	[TestCase("/Modpacks/-/DownloadInfo")]
+	[TestCase("/Modpacks/-/Patches/-/DownloadInfo")]
+	[TestCase("/Mods/-/Items/-/ArchiveDownloadInfo")]
+	[TestCase("/Mods/-/Items/-/Patches/-/DownloadInfo")]
+	[TestCase("/Mods/-/Items/-/InstallSteps/-/Actions/-/DownloadInfo")]
+	[TestCase("/Prerequisites/-/DownloadInfo")]
+	public void Get_DownloadInfo_RequiresBothPathAndExactSha256Hash(string path)
+	{
+		var schema = FeedSchema.Get(path);
+		var hash = schema["properties"]!["Hash"]!;
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(schema["required"]!.AsArray().Select(x => x!.GetValue<string>()),
+				Is.EquivalentTo(new[] { "S3Path", "Hash" }));
+			Assert.That(schema["properties"]!["S3Path"]!["minLength"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(schema["properties"]!["S3Path"]!["pattern"]!.GetValue<string>(), Is.EqualTo("\\S"));
+			Assert.That(hash["type"]!.GetValue<string>(), Is.EqualTo("string"));
+			Assert.That(hash["format"]!.GetValue<string>(), Is.EqualTo("sha256"));
+			Assert.That(hash["minLength"]!.GetValue<int>(), Is.EqualTo(FeedRules.Sha256HexLength));
+			Assert.That(hash["maxLength"]!.GetValue<int>(), Is.EqualTo(FeedRules.Sha256HexLength));
+			Assert.That(hash["pattern"]!.GetValue<string>(), Is.EqualTo($"^[0-9A-Fa-f]{{{FeedRules.Sha256HexLength}}}$"));
+		});
+	}
+
+	[TestCase("/Mods/0/Items/0/InstallSteps/0/Actions/-")]
+	[TestCase("/Mods/0/Items/0/Patches/0/InstallSteps/0/Actions/-")]
+	[TestCase("/Modpacks/0/Patches/0/InstallSteps/0/Actions/-")]
+	public void Get_RepeatedInstallSteps_ReturnStandaloneActionSubtrees(string path)
+	{
+		var actions = FeedSchema.Get(path);
+		var arrayPath = path.EndsWith("/-", StringComparison.Ordinal) ? path[..^2] : path;
+		var actionsArray = FeedSchema.Get(arrayPath);
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(actionsArray["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(actions["oneOf"], Is.Not.Null);
+			Assert.That(actions["oneOf"]!.AsArray().Select(x => ActionName(x!)), Is.EquivalentTo(new[]
+			{
+				"InstallMod", "SelectRequiredMod", "SelectChoices", "ActivateMods", "ActivatePlugins",
+				"RemoveFileSystemItem", "ExtractArchive", "MergePlugins", "ChangeProfile",
+			}));
+		});
+
+		var variant = actions["oneOf"]!.AsArray().Single(x => ActionName(x!) == "RemoveFileSystemItem")!;
+		Assert.That(variant["properties"]!["Paths"]!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+		variant["description"] = "mutated";
+		Assert.That(FeedSchema.Get(path)["oneOf"]!.AsArray().Single(x => ActionName(x!) == "RemoveFileSystemItem")!["description"]!.GetValue<string>(),
+			Is.Not.EqualTo("mutated"));
+	}
+
+	[Test]
+	public void Get_RootSchema_InlinesConstraintsAcrossModModPatchAndModpackPatchInstallSteps()
+	{
+		var root = FeedSchema.Get("");
+		var modActions = root["properties"]!["Mods"]!["items"]!["properties"]!["Items"]!["items"]!["properties"]!["InstallSteps"]!["items"]!["properties"]!["Actions"]!;
+		var modPatchActions = root["properties"]!["Mods"]!["items"]!["properties"]!["Items"]!["items"]!["properties"]!["Patches"]!["items"]!["properties"]!["InstallSteps"]!["items"]!["properties"]!["Actions"]!;
+		var modpackPatchActions = root["properties"]!["Modpacks"]!["items"]!["properties"]!["Patches"]!["items"]!["properties"]!["InstallSteps"]!["items"]!["properties"]!["Actions"]!;
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(ContainsReference(root), Is.False);
+			Assert.That(modActions["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(modPatchActions["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(modpackPatchActions["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(modActions["items"]!["oneOf"], Is.Not.Null);
+			Assert.That(modPatchActions["items"]!["oneOf"], Is.Not.Null);
+			Assert.That(modpackPatchActions["items"]!["oneOf"], Is.Not.Null);
+		});
+	}
+
+	private static bool ContainsReference(JsonNode node) => node switch
+	{
+		JsonObject obj => obj.ContainsKey("$ref") || obj.Any(property => ContainsReference(property.Value!)),
+		JsonArray array => array.Any(item => ContainsReference(item!)),
+		_ => false,
+	};
+
+	[Test]
+	public void Get_SharedDownloadInfoSchema_KeepsFieldAndMergedDescriptionsAndClones()
+	{
+		var first = FeedSchema.Get("/Mods/0/Items/0/InstallSteps/0/Actions/-/DownloadInfo");
+		var second = FeedSchema.Get("/Modpacks/0/Patches/0/InstallSteps/0/Actions/-/DownloadInfo");
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(first["description"]!.GetValue<string>(), Does.Contain("InstallMod").And.Contain("ExtractArchive").And.Contain("MergePlugins"));
+			Assert.That(first["properties"]!["S3Path"]!["description"]!.GetValue<string>(), Is.Not.Empty);
+			Assert.That(first["properties"]!["Hash"]!["description"]!.GetValue<string>(), Does.Contain("SHA-256"));
+			Assert.That(JsonNode.DeepEquals(first, second), Is.True);
+		});
+		first["description"] = "mutated";
+		Assert.That(second["description"]!.GetValue<string>(), Is.Not.EqualTo("mutated"));
+	}
+
+	[TestCase("""{"op":"replace","path":"/Mods/0/Items/0/InstallSteps/0/Actions","value":[]}""", "Нужно хотя бы одно действие.")]
+	[TestCase("""{"op":"add","path":"/Mods/0/Items/0/InstallSteps/0/Actions/-","value":{"$type":"SelectChoices","Title":{"ru":"x"},"Steps":[]}}""", "Страницы")]
+	[TestCase("""{"op":"add","path":"/Mods/0/Items/0/InstallSteps/0/Actions/-","value":{"$type":"SelectChoices","Title":{"ru":"x"},"Steps":[{"Title":{"ru":"y"},"SelectionMode":"Any","Options":[]}]}}""", "Варианты")]
+	[TestCase("""{"op":"add","path":"/Mods/0/Items/0/InstallSteps/0/Actions/-","value":{"$type":"ActivateMods","Activate":true,"Mods":[]}}""", "Моды")]
+	[TestCase("""{"op":"add","path":"/Mods/0/Items/0/InstallSteps/0/Actions/-","value":{"$type":"ActivatePlugins","Activate":false,"Plugins":[]}}""", "Плагины")]
+	[TestCase("""{"op":"add","path":"/Mods/0/Items/0/InstallSteps/0/Actions/-","value":{"$type":"RemoveFileSystemItem","Paths":[]}}""", "Пути")]
+	[TestCase("""{"op":"replace","path":"/Mods/0/Name","value":" "}""", "› Имя")]
+	[TestCase("""{"op":"replace","path":"/ModCategories/0/Id","value":" "}""", "› Идентификатор")]
+	[TestCase("""{"op":"replace","path":"/SkyrimDownloadInfo/S3Path","value":" "}""", "› Путь S3")]
+	[TestCase("""{"op":"replace","path":"/Mods/4/Items/0/InstallSteps/1/Condition/Key","value":" "}""", "› Условие › Ключ")]
+	[TestCase("""{"op":"replace","path":"/Mods/4/Items/0/InstallSteps/1/Condition/Value","value":" "}""", "› Условие › Значение")]
+	[TestCase("""{"op":"replace","path":"/ModCategories/0/Title","value":{}}""", "› Заголовок")]
+	[TestCase("""{"op":"replace","path":"/ModCategories/0/Title/ru","value":" "}""", "› Заголовок › ru")]
+	[TestCase("""{"op":"replace","path":"/Mods/4/Items/0/InstallSteps/1/Condition/StepIndex","value":-1}""", "предыдущий шаг")]
+	public void Validate_StructuralBoundary_IsRejectedByFeedValidator(string operation, string expected)
+	{
+		var feed = Patched(operation);
+		var errors = FeedValidator.Validate(FeedJson.Deserialize(feed.ToJsonString()));
+
+		Assert.That(errors.Any(error => error.Location.Contains(expected, StringComparison.Ordinal)
+			|| error.Message.Contains(expected, StringComparison.Ordinal)), Is.True,
+			$"Expected '{expected}', got: {string.Join("; ", errors.Select(error => $"{error.Location}: {error.Message}"))}");
+	}
+
+	[Test]
+	public void Validate_ActionPaths_AllowMixedLiteralRecursivePathsAndEmptyDestination()
+	{
+		var feed = Patched(
+			"""{"op":"replace","path":"/Mods/0/Items/0/InstallSteps/0/Actions/1","value":{"$type":"RemoveFileSystemItem","Paths":["Data/file.esp","Data/nested directory/subdir","Data/old.pex"],"FailOnFailedDelete":false}}""",
+			"""{"op":"replace","path":"/Mods/0/Items/0/InstallSteps/0/Actions/2","value":{"$type":"ExtractArchive","DownloadInfo":{"S3Path":"Mods/a.7z","Hash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},"DestinationPath":""}}""");
+
+		Assert.That(() => FeedSchema.Validate(feed), Throws.Nothing);
+	}
+
+	[Test]
+	public void Validate_ActionPaths_DoNotImposeRuntimeRootedOrParentRestrictionsAtSchemaTime()
+	{
+		// The schema only requires nonempty lists and warns in descriptions/guides; runtime path checks reject
+		// rooted paths and '..', and callers must never target the Skyrim root.
+		var feed = Patched(
+			"""{"op":"replace","path":"/Mods/0/Items/0/InstallSteps/0/Actions/1","value":{"$type":"RemoveFileSystemItem","Paths":["..\\outside","C:\\absolute",""]}}""",
+			"""{"op":"replace","path":"/Mods/0/Items/0/InstallSteps/0/Actions/2","value":{"$type":"ExtractArchive","DownloadInfo":{"S3Path":"Mods/a.7z","Hash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},"DestinationPath":"..\\outside"}}""");
+
+		Assert.That(() => FeedSchema.Validate(feed), Throws.Nothing);
+	}
+
+	[TestCase("/SkyrimDownloadInfo/Hash")]
+	[TestCase("/Launchers/0/DownloadInfo/Hash")]
+	[TestCase("/Modpacks/0/DownloadInfo/Hash")]
+	[TestCase("/Modpacks/0/Patches/0/DownloadInfo/Hash")]
+	[TestCase("/Mods/0/Items/0/ArchiveDownloadInfo/Hash")]
+	[TestCase("/Mods/0/Items/0/InstallSteps/0/Actions/2/DownloadInfo/Hash")]
+	[TestCase("/Prerequisites/0/DownloadInfo/Hash")]
+	public void Validate_MissingDownloadHash_Rejects(string hashPath)
+	{
+		var feed = Patched($$"""{"op":"remove","path":"{{hashPath}}"}""");
+
+		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains("Hash"));
+	}
+
+	[Test]
+	public void Validate_DownloadHash_AcceptsExactAsciiHexAndRejectsInvalidValues()
+	{
+		foreach (var valid in new[] { new string('a', FeedRules.Sha256HexLength), new string('A', FeedRules.Sha256HexLength) })
+		{
+			var feed = Patched($$"""{"op":"replace","path":"/SkyrimDownloadInfo/Hash","value":"{{valid}}"}""");
+			Assert.That(() => FeedSchema.Validate(feed), Throws.Nothing);
+		}
+
+		foreach (var invalid in new[]
+		{
+			"", "ABC", new string('a', FeedRules.Sha256HexLength - 1), new string('a', FeedRules.Sha256HexLength + 1),
+			new string('g', FeedRules.Sha256HexLength), $" {new string('a', FeedRules.Sha256HexLength)} ",
+			$"{new string('a', FeedRules.Sha256HexLength)}\n",
+		})
+		{
+			var feed = Patched($$"""{"op":"replace","path":"/SkyrimDownloadInfo/Hash","value":{{JsonSerializer.Serialize(invalid)}}}""");
+			Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException, invalid);
+		}
+	}
+
+	[TestCase("""{"op":"replace","path":"/Launchers/0/DownloadInfo","value":{"S3Path":"Launchers/new.exe"}}""")]
+	[TestCase("""{"op":"add","path":"/Mods/0/Items/0/InstallSteps/0/Actions/-","value":{"$type":"InstallMod","DownloadInfo":{"S3Path":"Mods/a.7z"},"ModName":"A"}}""")]
+	public void Validate_OmittedDownloadHash_Rejects(string operation)
+	{
+		var feed = Patched(operation);
+
+		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains("Hash"));
+	}
+
+	private static JsonNode ActionVariant(string action) => FeedSchema.Get("/Mods/0/Items/0/InstallSteps/0/Actions/-")["oneOf"]!
+		.AsArray().Single(variant => ActionName(variant!) == action)!;
+
+	private static string ActionName(JsonNode variant) =>
+		variant["properties"]![TypeDiscriminatorName]!["const"]!.GetValue<string>();
+
+	private const string TypeDiscriminatorName = "$type";
+
+	private static JsonNode Patched(params string[] operations) =>
+		FeedDocument.Apply(JsonNode.Parse(FeedFixtures.StoredFeedJson())!,
+			JsonElement.Parse($"[{string.Join(",", operations)}]").EnumerateArray().ToArray());
 }

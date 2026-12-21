@@ -12,6 +12,21 @@ namespace LauncherKit.FeedEditor.Mcp;
 public static class FeedSchema
 {
 	private const string DiscriminatorDescription = "The first property must be $type. No other $-prefixed properties are allowed.";
+	private const string NonBlankPattern = "\\S";
+
+	private static readonly string Sha256Pattern = $"^[0-9A-Fa-f]{{{FeedRules.Sha256HexLength}}}$";
+
+	private static readonly (Type Owner, string Property)[] NonEmptyArrays =
+	[
+		(typeof(ModInstallStepModel), nameof(ModInstallStepModel.Actions)),
+		(typeof(SelectChoicesAction), nameof(SelectChoicesAction.Steps)),
+		(typeof(ChoiceStepModel), nameof(ChoiceStepModel.Options)),
+		(typeof(SelectRequiredModAction), nameof(SelectRequiredModAction.Mods)),
+		(typeof(ActivateModsAction), nameof(ActivateModsAction.Mods)),
+		(typeof(ActivatePluginsAction), nameof(ActivatePluginsAction.Plugins)),
+		(typeof(RemoveFileSystemItemAction), nameof(RemoveFileSystemItemAction.Paths)),
+		(typeof(AnotherModDependency), nameof(AnotherModDependency.Mods)),
+	];
 
 	private static readonly JsonSchemaExporterOptions Options = new()
 	{
@@ -139,6 +154,8 @@ public static class FeedSchema
 					["Separator"] = new JsonObject
 					{
 						["type"] = "string",
+						["minLength"] = 1,
+						["pattern"] = NonBlankPattern,
 						["description"] = "Displayed separator name without the _separator suffix. Created if missing.",
 					},
 				}),
@@ -147,6 +164,8 @@ public static class FeedSchema
 					["ModName"] = new JsonObject
 					{
 						["type"] = "string",
+						["minLength"] = 1,
+						["pattern"] = NonBlankPattern,
 						["description"] = "Neighbor in the Mod Organizer list. If absent, placement stays unchanged.",
 					},
 					["Side"] = new JsonObject
@@ -184,29 +203,97 @@ public static class FeedSchema
 
 		if (info.Kind == JsonTypeInfoKind.Object)
 		{
+			if (info.Type.GetCustomAttributes(typeof(DescriptionAttribute), inherit: false) is [DescriptionAttribute typeDescription])
+			{
+				schema["description"] = typeDescription.Description;
+			}
+
 			var required = new JsonArray();
 			foreach (var property in info.Properties)
 			{
-				if (IsRequired(property))
+				var isRequired = IsRequired(property);
+				if (isRequired)
 				{
 					required.Add(property.Name);
 				}
 
+				var field = schema["properties"]![property.Name]!;
 				if (property.AttributeProvider?.GetCustomAttributes(typeof(DescriptionAttribute), inherit: false)
 					is [DescriptionAttribute attribute])
 				{
-					Describe(schema["properties"]![property.Name]!, attribute.Description, property.PropertyType);
+					Describe(field, attribute.Description, property.PropertyType);
 				}
+
+				ApplyMetadata(info.Type, property, field, isRequired);
+			}
+
+			if (info.Type == typeof(DownloadInfoModel))
+			{
+				EnsureRequired(required, nameof(DownloadInfoModel.S3Path));
+				EnsureRequired(required, nameof(DownloadInfoModel.Hash));
+				var hash = schema["properties"]![nameof(DownloadInfoModel.Hash)]!;
+				hash["minLength"] = FeedRules.Sha256HexLength;
+				hash["maxLength"] = FeedRules.Sha256HexLength;
+				hash["pattern"] = Sha256Pattern;
+				hash["format"] = "sha256";
 			}
 
 			schema["required"] = required;
-			if (info.Type == typeof(DownloadInfoModel))
-			{
-				schema["properties"]![nameof(DownloadInfoModel.Hash)]!["format"] = "sha256";
-			}
 		}
 
 		return schema;
+	}
+
+	/// <summary>Applies structural constraints keyed by the owning type and property, never by field name alone.</summary>
+	private static void ApplyMetadata(Type owner, JsonPropertyInfo property, JsonNode field, bool required)
+	{
+		var name = property.Name;
+		if (NonEmptyArrays.Contains((owner, name)))
+		{
+			field["minItems"] = 1;
+		}
+
+		if (owner == typeof(ModInstallConditionModel) && name == nameof(ModInstallConditionModel.StepIndex))
+		{
+			field["minimum"] = 0;
+		}
+
+		if (typeof(IReadOnlyDictionary<string, string>).IsAssignableFrom(property.PropertyType))
+		{
+			field["minProperties"] = 1;
+			if (field["additionalProperties"] is JsonObject entry)
+			{
+				ApplyNonBlank(entry);
+			}
+		}
+
+		if (property.PropertyType == typeof(bool) && !required)
+		{
+			field["default"] = owner == typeof(RemoveFileSystemItemAction)
+				&& name == nameof(RemoveFileSystemItemAction.FailOnFailedDelete);
+		}
+
+		// DestinationPath permits empty (Skyrim itself), and prerequisite Arguments permits empty (no arguments).
+		if (property.PropertyType == typeof(string) && required
+			&& !(owner == typeof(ExtractArchiveAction) && name == nameof(ExtractArchiveAction.DestinationPath))
+			&& !(owner == typeof(PrerequisiteModel) && name == nameof(PrerequisiteModel.Arguments)))
+		{
+			ApplyNonBlank(field);
+		}
+	}
+
+	private static void ApplyNonBlank(JsonNode field)
+	{
+		field["minLength"] = 1;
+		field["pattern"] = NonBlankPattern;
+	}
+
+	private static void EnsureRequired(JsonArray required, string name)
+	{
+		if (!required.Any(item => item?.GetValue<string>() == name))
+		{
+			required.Add(name);
+		}
 	}
 
 	private static void Describe(JsonNode field, string description, Type propertyType)
@@ -309,7 +396,7 @@ public static class FeedSchema
 
 				if (schema["format"]?.GetValue<string>() == "sha256" && FeedRules.Sha256(value.GetValue<string>()) != null)
 				{
-					throw new ArgumentException($"{value.GetPath()} must contain 64 hexadecimal digits. Use remove to clear the hash.");
+					throw new ArgumentException($"{value.GetPath()} must contain exactly {FeedRules.Sha256HexLength} hexadecimal digits (SHA-256).");
 				}
 
 				return;

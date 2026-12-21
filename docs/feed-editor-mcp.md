@@ -50,6 +50,8 @@ Paths are case-sensitive JSON Pointers. `""` is the root, `/Mods/3` is the fourt
 
 `dryRun: true` validates the whole result and returns the proposed feed in `preview`, with `saved: false`. It reserves nothing. **Omitting `dryRun` or setting it to `false` saves immediately** after validation, returning `saved: true` and the new `etag`. There is no separate save or force-overwrite tool. A failed operation or invalid final feed writes nothing. Validation messages use the editor's Russian wording.
 
+MCP authoring requires both `S3Path` and `Hash` on every `DownloadInfo` in the final preview or save: removing a hash, omitting it from a new download, or supplying a non-64-hex value fails validation without writing. This requirement is specific to MCP; the browser editor and launcher still accept legacy downloads without a hash. `read_feed` and `browse_feed` also remain read-only and can inspect such feeds for repair, but a whole-feed MCP patch cannot save until every missing hash has been replaced with the asset's real SHA-256. Never invent a hash or add `Size` to a download.
+
 If another editor saved first, reread the feed, check identities and indices, and reconsider the changes against the new ETag. Never just substitute a new ETag and retry. After a network failure, reread before deciding whether another edit is needed. Unsaved browser changes are private to that browser.
 
 ## Upload a local file
@@ -75,7 +77,7 @@ process = subprocess.run(
 uploaded = json.loads(process.stdout)
 ```
 
-The script needs only the standard library. It authenticates to the editor with the ticket, not your R2 credentials. It hashes the bytes in order and sends up to four 128 MiB parts concurrently directly to R2 (maximum 10,000 parts, 1,250 GiB). Keep the file unchanged throughout. Progress and errors go to stderr; each completed part reports parts done, uploaded/total MiB and average MiB/s. A successful exit prints one JSON object: verify `S3Path`, uppercase SHA-256 `Hash` and byte `Size`. The hash is computed locally, not independently checked by the editor. Every download info needs `S3Path` and `Hash`, never `Size`; use only the key for a logo or Markdown path. **No feed change is made.** Preview and save separately as above.
+The script needs only the standard library. It authenticates to the editor with the ticket, not your R2 credentials. It hashes the bytes in order and sends up to four 128 MiB parts concurrently directly to R2 (maximum 10,000 parts, 1,250 GiB). Keep the file unchanged throughout. Progress and errors go to stderr; each completed part reports parts done, uploaded/total MiB and average MiB/s. A successful exit prints one JSON object: verify `S3Path`, uppercase SHA-256 `Hash` and byte `Size`. The hash is computed locally, not independently checked by the editor. Every download info in MCP authoring needs `S3Path` and `Hash`, never `Size`; use only the key for a logo or Markdown path. **No feed change is made.** Preview and save separately as above.
 
 On error or interruption the uploader attempts to abort. This cannot revoke already signed URLs or undo an object already created. Check the destination after an ambiguous failure; there is no resume or overwrite. Prepare a fresh ticket only if another upload is needed.
 
