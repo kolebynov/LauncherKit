@@ -154,6 +154,7 @@ public sealed class AppTaskQueueTests
 		var executionOrder = new List<string>();
 		var removedTasks = new List<string>();
 		var optionalRemoved = new TaskCompletionSource();
+		var blockerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		var gate = new TaskCompletionSource();
 		var isDecided = false;
 		var select = new AppTask("select", new AppTaskDescription.Custom("select"), _ => [], [], null)
@@ -169,6 +170,7 @@ public sealed class AppTaskQueueTests
 		{
 			OnComplete = async _ =>
 			{
+				blockerStarted.SetResult();
 				await gate.Task;
 				executionOrder.Add("blocker");
 			},
@@ -185,6 +187,7 @@ public sealed class AppTaskQueueTests
 		using var subscription = SubscribeToRemovedTasks(sut, removedTasks, optionalRemoved);
 		await sut.Enqueue(game, CancellationToken.None);
 		await TaskAssert.WithinTimeout(optionalRemoved.Task);
+		await TaskAssert.WithinTimeout(blockerStarted.Task);
 
 		// Act
 		await sut.CancelAppTask("voices", CancellationToken.None);
