@@ -7,7 +7,11 @@ public sealed class ModpackPatchFeedItem
 {
 	public required NuGetVersion Version { get; init; }
 
-	/// <summary>The patch archive, extracted whole into the Skyrim directory before the <see cref="InstallSteps"/> run.</summary>
+	/// <summary>
+	/// The patch archive, extracted into the Skyrim directory except the modpack version file before the
+	/// <see cref="InstallSteps"/> run; afterwards the version file is extracted from the archive when present, otherwise
+	/// the patch version is written.
+	/// </summary>
 	public required DownloadInfo DownloadInfo { get; init; }
 
 	public bool RequireNewGame { get; init; }

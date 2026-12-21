@@ -100,6 +100,56 @@ public sealed class UpdateProviderTests
 	}
 
 	[Test]
+	public async Task GetModpackUpdateInfo_TwoPendingPatches_LaterPatchDependsOnEarlierPatch()
+	{
+		// Arrange
+		var modpack = Modpack("3.0.0", "3.0.0", "3.0.2", "3.0.1");
+		var mocker = CreateModpackMocker(NuGetVersion.Parse("3.0.0"), modpack);
+		var first = new AppTask("3.0.1", new AppTaskDescription.Custom("First"), _ => [], [], null);
+		var second = new AppTask("3.0.2", new AppTaskDescription.Custom("Second"), _ => [], [], null);
+		var tasks = mocker.GetMock<IAppTaskProvider>();
+		tasks.Setup(x => x.CreateInstallPatchTask(modpack.Patches![1], false, CancellationToken.None))
+			.ReturnsAsync(first);
+		tasks.Setup(x => x.CreateInstallPatchTask(modpack.Patches![0], false, CancellationToken.None))
+			.ReturnsAsync(second);
+		var sut = mocker.CreateInstance<UpdateProvider>();
+
+		// Act
+		var result = await sut.GetModpackUpdateInfo(CancellationToken.None);
+
+		// Assert
+		Assert.That(result, Is.Not.Null);
+		Assert.That(result.Version, Is.EqualTo(NuGetVersion.Parse("3.0.2")));
+		Assert.That(result.UpdateAppTask.Id, Is.EqualTo(second.Id));
+		Assert.That(result.UpdateAppTask.Dependencies, Is.EqualTo(new[] { first }));
+	}
+
+	[Test]
+	public async Task GetModpackUpdateInfo_FirstPatchInstalled_OffersOnlySecondPatch()
+	{
+		// Arrange
+		var modpack = Modpack("3.0.0", "3.0.0", "3.0.1", "3.0.2");
+		var mocker = CreateModpackMocker(NuGetVersion.Parse("3.0.1"), modpack);
+		var secondPatch = modpack.Patches![1];
+		var task = new AppTask("InstallModpackPatch_3.0.2", new AppTaskDescription.Custom("Patch"), _ => [], [], null);
+		mocker.GetMock<IAppTaskProvider>()
+			.Setup(x => x.CreateInstallPatchTask(secondPatch, false, CancellationToken.None))
+			.ReturnsAsync(task);
+		var sut = mocker.CreateInstance<UpdateProvider>();
+
+		// Act
+		var result = await sut.GetModpackUpdateInfo(CancellationToken.None);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(result, Is.Not.Null);
+			Assert.That(result!.Version, Is.EqualTo(secondPatch.Version));
+			Assert.That(result.UpdateAppTask, Is.SameAs(task));
+		});
+	}
+
+	[Test]
 	public async Task GetAvailableModpackVersions_ItemsWithPatches_ReturnsLatestVersionsNewestFirst()
 	{
 		// Arrange

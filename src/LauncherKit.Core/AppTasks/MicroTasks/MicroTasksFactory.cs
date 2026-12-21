@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using NuGet.Versioning;
 using R3;
 using LauncherKit.Core.AppTasks.ModpackComponents;
 using LauncherKit.Core.Backups;
@@ -80,10 +81,10 @@ public sealed class MicroTasksFactory : IMicroTasksFactory
 		new ExtractSevenZipMicroTask(_fileStorageService, _sevenZipService, description, archiveName, destinationPath,
 			_appSettingsSnapshot.Value.SkyrimDirectory!, excludedEntryPath);
 
-	public IAppMicroTask CreateExtractSevenZipEntryMicroTask(string archiveName, SkyrimRelativePath destinationPath,
-		string entryPath, MicroTaskDescription description) =>
-		new ExtractSevenZipEntryMicroTask(_fileStorageService, _sevenZipService, description, archiveName, destinationPath,
-			_appSettingsSnapshot.Value.SkyrimDirectory!, entryPath);
+	public IAppMicroTask CreateUpdateModpackVersionMicroTask(string archiveName, SkyrimRelativePath versionFile,
+		NuGetVersion patchVersion) =>
+		new UpdateModpackVersionMicroTask(_fileStorageService, _sevenZipService, _fileSystemUtils, archiveName,
+			_appSettingsSnapshot.Value.SkyrimDirectory!, versionFile, patchVersion);
 
 	public IAppMicroTask CreateExtractZipMicroTask(string archiveName, string destinationDirectory,
 		MicroTaskDescription description) =>

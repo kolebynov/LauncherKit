@@ -58,32 +58,6 @@ public sealed class ExtractSevenZipMicroTaskTests
 		mocker.GetMock<ISevenZipService>().VerifyAll();
 	}
 
-	[TestCase(true)]
-	[TestCase(false)]
-	public async Task ExecuteEntry_ArchiveWithOrWithoutEntry_ExtractsOnlyThatEntryWhenPresent(bool containsEntry)
-	{
-		// Arrange
-		var mocker = new AutoMocker(MockBehavior.Strict);
-		SetupStoredArchive(mocker);
-		var sevenZip = mocker.GetMock<ISevenZipService>();
-		sevenZip.Setup(x => x.ContainsEntry(ArchivePath, @"Data\version.txt", CancellationToken.None))
-			.ReturnsAsync(containsEntry);
-		sevenZip.Setup(x => x.ExtractEntriesFromArchive(
-				It.Is<IEnumerable<string>>(paths => paths.SequenceEqual(new[] { @"Data\version.txt" })),
-				ArchivePath, SkyrimDirectory, true, It.IsAny<Action<double>?>(), CancellationToken.None))
-			.Returns(Task.CompletedTask);
-		var sut = new ExtractSevenZipEntryMicroTask(mocker.GetMock<IFileStorageService>().Object, sevenZip.Object,
-			MicroTaskDescription.UpdateModpackVersion.Instance, "archive.7z", SkyrimRelativePath.Root, SkyrimDirectory, @"Data\version.txt");
-		using var subject = new Subject<MicroTaskStep>();
-
-		// Act
-		await sut.Execute(subject, CancellationToken.None);
-
-		// Assert
-		sevenZip.Verify(x => x.ExtractEntriesFromArchive(It.IsAny<IEnumerable<string>>(), ArchivePath, SkyrimDirectory, true,
-			It.IsAny<Action<double>?>(), CancellationToken.None), containsEntry ? Times.Once() : Times.Never());
-	}
-
 	[Test]
 	public async Task Execute_ExtractionReportsProgress_PublishesProgressImmediatelyAndCompletesIt()
 	{
