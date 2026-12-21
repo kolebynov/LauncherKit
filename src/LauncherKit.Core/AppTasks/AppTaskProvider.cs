@@ -162,28 +162,29 @@ public sealed class AppTaskProvider : IAppTaskProvider
 		CreateInstallPatchTaskInternal(modpackPatchFeedItem, forceUpdate, [], cancellationToken);
 
 	/// <summary>
-	/// Downloads the patch, extracts it without the modpack version file, runs its install steps, and only then extracts the
-	/// version file. The installed modpack version is read from that file, so a patch whose steps failed or were interrupted
-	/// is still offered (and its steps retried) after a restart, instead of counting as installed.
+	/// Downloads the patch, extracts it without the modpack version file, runs its install steps, and only then updates the
+	/// version file: extracts it from the archive when present, otherwise writes the patch version. The installed modpack
+	/// version is read from that file, so a patch whose steps failed or were interrupted is still offered (and its steps
+	/// retried) after a restart, instead of counting as installed.
 	/// </summary>
 	private async ValueTask<AppTask> CreateInstallPatchTaskInternal(ModpackPatchFeedItem modpackPatchFeedItem,
 		bool forceUpdate, IReadOnlyList<AppTask> precedingTasks, CancellationToken cancellationToken)
 	{
 		var archiveName = modpackPatchFeedItem.DownloadInfo.FileName;
-		var versionFileEntry = new SkyrimRelativePath(_product.ModpackVersionFile).Path;
+		var versionFile = new SkyrimRelativePath(_product.ModpackVersionFile);
 		return new AppTask(
 			$"{InstallModpackPatchTaskIdPrefix}{modpackPatchFeedItem.Version}", new AppTaskDescription.InstallModpackPatch(modpackPatchFeedItem.Version),
 			context =>
 			[
 				context.MicroTasksFactory.CreateDownloadFileMicroTask(modpackPatchFeedItem.DownloadInfo),
 				context.MicroTasksFactory.CreateExtractSevenZipExceptMicroTask(
-					archiveName, SkyrimRelativePath.Root, versionFileEntry, MicroTaskDescription.ExtractModpackPatch.Instance),
+					archiveName, SkyrimRelativePath.Root, versionFile.Path, MicroTaskDescription.ExtractModpackPatch.Instance),
 				// A patch is never rolled back, so its steps take no backups.
 				..context.ServiceProvider.GetRequiredService<IInstallStepsMicroTasksFactory>()
 					.CreateInstallMicroTasks(modpackPatchFeedItem.InstallSteps ?? [], null,
 						FrozenDictionary<string, NuGetVersion>.Empty),
-				context.MicroTasksFactory.CreateExtractSevenZipEntryMicroTask(
-					archiveName, SkyrimRelativePath.Root, versionFileEntry, MicroTaskDescription.UpdateModpackVersion.Instance),
+				context.MicroTasksFactory.CreateUpdateModpackVersionMicroTask(
+					archiveName, versionFile, modpackPatchFeedItem.Version),
 			],
 			[
 				..precedingTasks,

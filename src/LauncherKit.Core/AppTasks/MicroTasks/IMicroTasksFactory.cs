@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using NuGet.Versioning;
 using R3;
 using LauncherKit.Core.AppTasks.ModpackComponents;
 using LauncherKit.Core.Backups;
@@ -25,9 +26,12 @@ public interface IMicroTasksFactory
 	IAppMicroTask CreateExtractSevenZipExceptMicroTask(string archiveName, SkyrimRelativePath destinationPath,
 		string excludedEntryPath, MicroTaskDescription description);
 
-	/// <summary>Extracts only <paramref name="entryPath"/>, keeping its path, when the archive contains it.</summary>
-	IAppMicroTask CreateExtractSevenZipEntryMicroTask(string archiveName, SkyrimRelativePath destinationPath,
-		string entryPath, MicroTaskDescription description);
+	/// <summary>
+	/// Updates the modpack version file after a patch's steps: extracts <paramref name="versionFile"/> keeping its path
+	/// from the stored archive when it contains the file, otherwise writes <paramref name="patchVersion"/> there.
+	/// </summary>
+	IAppMicroTask CreateUpdateModpackVersionMicroTask(string archiveName, SkyrimRelativePath versionFile,
+		NuGetVersion patchVersion);
 
 	IAppMicroTask CreateExtractZipMicroTask(string archiveName, string destinationDirectory, MicroTaskDescription description);
 

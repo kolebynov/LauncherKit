@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
 using NuGet.Versioning;
 using LauncherKit.Core.AppTasks;
 using LauncherKit.Core.AppTasks.InstallSteps;
@@ -12,7 +13,9 @@ using LauncherKit.Core.Feed.Mods;
 using LauncherKit.Core.Feed.Modpacks;
 using LauncherKit.Core.FileStorage;
 using LauncherKit.Core.Models;
+using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
+using LauncherKit.Core.Update;
 using LauncherKit.Infrastructure;
 using LauncherKit.TestSupport;
 
@@ -129,8 +132,9 @@ public sealed class AppTaskProviderTests
 		Assert.That(calls, Is.EqualTo(new[] { "delete Mod Organizer", "delete backups" }));
 	}
 
-	[Test]
-	public async Task CreateInstallPatchTask_WithInstallSteps_RunsStepsBeforePublishingModpackVersion()
+	[TestCase(true)]
+	[TestCase(false)]
+	public async Task CreateInstallPatchTask_WithOrWithoutInstallSteps_RunsStepsBeforeUpdatingModpackVersion(bool hasSteps)
 	{
 		// Arrange
 		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
@@ -141,37 +145,157 @@ public sealed class AppTaskProviderTests
 			.ReturnsAsync(new AppTask("InstallSevenZip", new AppTaskDescription.Custom("7-Zip"), _ => [], [], null));
 		mocker.GetMock<IFeedProvider>().Setup(x => x.GetSkyrimDownloadInfo(CancellationToken.None))
 			.ReturnsAsync(new DownloadInfo { S3Path = "skyrim.7z" });
+		IReadOnlyList<InstallStep> steps = hasSteps
+			? [new InstallStep { Actions = [new InstallAction.RemoveFileSystemItem(["old.esp"])] }]
+			: [];
 		var patch = new ModpackPatchFeedItem
 		{
 			Version = NuGetVersion.Parse("3.2.1"),
 			DownloadInfo = new DownloadInfo { S3Path = "patch.7z" },
-			InstallSteps = [new InstallStep { Actions = [new InstallAction.RemoveFileSystemItem(["old.esp"])] }],
+			InstallSteps = hasSteps ? steps : null,
 		};
 		var factory = mocker.GetMock<IMicroTasksFactory>();
 		factory.Setup(x => x.CreateDownloadFileMicroTask(It.Is<DownloadFileSource>(source => ReferenceEquals(source.Value, patch.DownloadInfo))))
 			.Returns(Marker("download"));
 		MicroTaskDescription extractPatch = MicroTaskDescription.ExtractModpackPatch.Instance;
-		MicroTaskDescription updateVersion = MicroTaskDescription.UpdateModpackVersion.Instance;
+		var versionFile = new SkyrimRelativePath(ProductTestSupport.CreateProduct().ModpackVersionFile);
 		factory.Setup(x => x.CreateExtractSevenZipExceptMicroTask("patch.7z", SkyrimRelativePath.Root,
-				ProductTestSupport.CreateProduct().ModpackVersionFile, extractPatch))
+				versionFile.Path, extractPatch))
 			.Returns(Marker("extract without version"));
-		factory.Setup(x => x.CreateExtractSevenZipEntryMicroTask("patch.7z", SkyrimRelativePath.Root,
-				ProductTestSupport.CreateProduct().ModpackVersionFile, updateVersion))
-			.Returns(Marker("extract version"));
+		factory.Setup(x => x.CreateUpdateModpackVersionMicroTask("patch.7z", versionFile, patch.Version))
+			.Returns(Marker("update version"));
 		var installSteps = mocker.GetMock<IInstallStepsMicroTasksFactory>();
-		installSteps.Setup(x => x.CreateInstallMicroTasks(patch.InstallSteps, null, It.Is<IDictionary<string, NuGetVersion>>(kept => kept.Count == 0))).Returns([Marker("steps")]);
+		IReadOnlyList<IAppMicroTask> stepMicroTasks = hasSteps ? [Marker("steps")] : [];
+		installSteps.Setup(x => x.CreateInstallMicroTasks(
+				It.Is<IReadOnlyList<InstallStep>>(actual => actual.SequenceEqual(steps)), null,
+				It.Is<IDictionary<string, NuGetVersion>>(kept => kept.Count == 0)))
+			.Returns(stepMicroTasks);
 		mocker.GetMock<IServiceProvider>()
 			.Setup(x => x.GetService(typeof(IInstallStepsMicroTasksFactory)))
 			.Returns(installSteps.Object);
 		var sut = mocker.CreateInstance<AppTaskProvider>();
 		var task = await sut.CreateInstallPatchTask(patch, false, CancellationToken.None);
+		var expectedDescriptions = new List<object>
+		{
+			new MicroTaskDescription.Custom("download"),
+			new MicroTaskDescription.Custom("extract without version"),
+		};
+		if (hasSteps)
+		{
+			expectedDescriptions.Add(new MicroTaskDescription.Custom("steps"));
+		}
+
+		expectedDescriptions.Add(new MicroTaskDescription.Custom("update version"));
 
 		// Act
 		var microTasks = task.MicroTasksProvider(CreateMicroTasksProviderContext(mocker));
 
 		// Assert
-		Assert.That(microTasks.Select(x => x.Description.Value),
-			Is.EqualTo(new object[] { new MicroTaskDescription.Custom("download"), new MicroTaskDescription.Custom("extract without version"), new MicroTaskDescription.Custom("steps"), new MicroTaskDescription.Custom("extract version") }));
+		Assert.That(microTasks.Select(x => x.Description.Value), Is.EqualTo(expectedDescriptions));
+	}
+
+	[Test]
+	public async Task CreateInstallPatchTask_TwoPatchPlanSecondInstallStepFails_PersistsFirstPatchAndFreshUpdateOffersOnlySecond()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var product = ProductTestSupport.CreateProduct();
+		var versionFile = new SkyrimRelativePath(product.ModpackVersionFile);
+		var versionFilePath = temp.CreateFile(versionFile.Path, "3.0.0");
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = temp.Path });
+		OptionsStubs.Monitor(mocker, new AppSettings { SkyrimDirectory = temp.Path });
+		var prerequisites = mocker.GetMock<IPrerequisitesAppTaskProvider>();
+		prerequisites.SetupGet(x => x.InstallVcRedistTasks).Returns([]);
+		prerequisites.Setup(x => x.CreateInstallSevenZipTask(CancellationToken.None))
+			.ReturnsAsync(new AppTask("InstallSevenZip", new AppTaskDescription.Custom("7-Zip"), _ => [], [], null));
+		var firstPatch = new ModpackPatchFeedItem
+		{
+			Version = NuGetVersion.Parse("3.0.1"),
+			DownloadInfo = new DownloadInfo { S3Path = "patch-3.0.1.7z" },
+		};
+		var secondPatch = new ModpackPatchFeedItem
+		{
+			Version = NuGetVersion.Parse("3.0.2"),
+			DownloadInfo = new DownloadInfo { S3Path = "patch-3.0.2.7z" },
+			InstallSteps = [new InstallStep { Actions = [new InstallAction.RemoveFileSystemItem(["old.esp"])] }],
+		};
+		var modpack = new ModpackFeedItem
+		{
+			InitialVersion = NuGetVersion.Parse("3.0.0"),
+			Version = NuGetVersion.Parse("3.0.0"),
+			DownloadInfo = new DownloadInfo { S3Path = "modpack.7z" },
+			Patches = [firstPatch, secondPatch],
+		};
+		var feed = mocker.GetMock<IFeedProvider>();
+		feed.Setup(x => x.GetModpackFeedItems(CancellationToken.None)).ReturnsAsync([modpack]);
+		feed.Setup(x => x.GetSkyrimDownloadInfo(CancellationToken.None))
+			.ReturnsAsync(new DownloadInfo { S3Path = "skyrim.7z" });
+		mocker.GetMock<IFileStorageService>()
+			.Setup(x => x.GetFilePath(It.IsAny<string>()))
+			.Returns<string>(name => Path.Combine(temp.Path, name));
+		mocker.GetMock<ISevenZipService>()
+			.Setup(x => x.ContainsEntry(It.IsAny<string>(), versionFile.Path, CancellationToken.None))
+			.ReturnsAsync(false);
+		var factory = mocker.GetMock<IMicroTasksFactory>();
+		factory.Setup(x => x.CreateDownloadFileMicroTask(It.IsAny<DownloadFileSource>())).Returns(Marker("download"));
+		MicroTaskDescription extractPatch = MicroTaskDescription.ExtractModpackPatch.Instance;
+		factory.Setup(x => x.CreateExtractSevenZipExceptMicroTask(It.IsAny<string>(), SkyrimRelativePath.Root,
+				versionFile.Path, extractPatch))
+			.Returns(Marker("extract without version"));
+		factory.Setup(x => x.CreateUpdateModpackVersionMicroTask(It.IsAny<string>(), versionFile, It.IsAny<NuGetVersion>()))
+			.Returns<string, SkyrimRelativePath, NuGetVersion>((archiveName, file, patchVersion) =>
+				new UpdateModpackVersionMicroTask(mocker.GetMock<IFileStorageService>().Object,
+					mocker.GetMock<ISevenZipService>().Object, new FileSystemUtils(NullLogger<FileSystemUtils>.Instance),
+					archiveName, temp.Path, file, patchVersion));
+		var installSteps = mocker.GetMock<IInstallStepsMicroTasksFactory>();
+		installSteps.Setup(x => x.CreateInstallMicroTasks(
+				It.Is<IReadOnlyList<InstallStep>>(steps => steps.Count == 0), null,
+				It.Is<IDictionary<string, NuGetVersion>>(kept => kept.Count == 0)))
+			.Returns([]);
+		installSteps.Setup(x => x.CreateInstallMicroTasks(
+				It.Is<IReadOnlyList<InstallStep>>(steps => steps.Count == 1), null,
+				It.Is<IDictionary<string, NuGetVersion>>(kept => kept.Count == 0)))
+			.Returns([new DelegateMicroTask(new MicroTaskDescription.Custom("failing install step"),
+				(_, _) => throw new InvalidOperationException("second patch install step failed"))]);
+		mocker.GetMock<IServiceProvider>()
+			.Setup(x => x.GetService(typeof(IInstallStepsMicroTasksFactory)))
+			.Returns(installSteps.Object);
+		mocker.Use<IModpackVersionProvider>(mocker.CreateInstance<ModpackVersionProvider>());
+		mocker.Use<IAppTaskProvider>(mocker.CreateInstance<AppTaskProvider>());
+		var updateProvider = mocker.CreateInstance<UpdateProvider>();
+		var context = CreateMicroTasksProviderContext(mocker);
+		using var subject = new R3.Subject<MicroTaskStep>();
+
+		// Act
+		var plan = await updateProvider.GetModpackUpdateInfo(CancellationToken.None);
+		var second = plan!.UpdateAppTask;
+		var first = second.Dependencies.Single(IsPatch);
+		await ExecutePatch(first);
+		Assert.That(async () => await ExecutePatch(second),
+			Throws.InvalidOperationException.With.Message.EqualTo("second patch install step failed"));
+
+		// A fresh provider must discover the last completed patch from disk.
+		var fresh = new UpdateProvider(feed.Object, mocker.CreateInstance<ModpackVersionProvider>(),
+			mocker.Get<IAppTaskProvider>(), mocker.Get<IAppVersionProvider>());
+		var retry = await fresh.GetModpackUpdateInfo(CancellationToken.None);
+
+		// Assert
+		Assert.That(File.ReadAllText(versionFilePath), Is.EqualTo("3.0.1"));
+		Assert.That(retry!.Version, Is.EqualTo(secondPatch.Version));
+		Assert.That(retry.UpdateAppTask.Id, Is.EqualTo(second.Id));
+		Assert.That(retry.UpdateAppTask.Dependencies.Any(IsPatch), Is.False);
+
+		static bool IsPatch(AppTask task) =>
+			task.Id.StartsWith(AppTaskProvider.InstallModpackPatchTaskIdPrefix, StringComparison.Ordinal);
+
+		async Task ExecutePatch(AppTask task)
+		{
+			foreach (var microTask in task.MicroTasksProvider(context))
+			{
+				await microTask.Execute(subject, CancellationToken.None);
+			}
+		}
 	}
 
 	[Test]
