@@ -265,6 +265,206 @@ public sealed class AppTaskProviderTests
 		}
 	}
 
+	[TestCase("skse64_loader.exe")]
+	[TestCase("SKSE64_LOADER.EXE")]
+	public async Task RunGame_DefaultSettingsRootLoader_TracksWithWaitForCloseAndCallback(string loaderName)
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		mocker.Use<IEnumerable<IGameEnvironmentProvider>>([]);
+		mocker.GetMock<IFeedProvider>().Setup(x => x.GetModpackFeedItems(CancellationToken.None)).ReturnsAsync([]);
+		var factory = mocker.GetMock<IMicroTasksFactory>();
+		factory.Setup(x => x.CreateDelegateMicroTask(
+				It.IsAny<Func<R3.ISubject<MicroTaskStep>, CancellationToken, ValueTask>>(), It.IsAny<MicroTaskDescription>()))
+			.Returns<Func<R3.ISubject<MicroTaskStep>, CancellationToken, ValueTask>, MicroTaskDescription>(
+				(func, description) => new DelegateMicroTask(description, func));
+		var loaderPath = new SkyrimRelativePath(loaderName);
+		var launch = new GameLaunch("Skyrim", loaderPath);
+		var root = new ProcessIdentity(42, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+		var events = new List<string>();
+		var attempt = mocker.GetMock<IGameTimeAttempt>();
+		attempt.Setup(x => x.ProcessStarted(root)).Callback(() => events.Add("attempt started"));
+		attempt.Setup(x => x.Dispose()).Callback(() => events.Add("attempt disposed"));
+		using var cancellation = new CancellationTokenSource();
+		mocker.GetMock<IGameTimeTracker>()
+			.Setup(x => x.StartAttempt(It.Is<SkyrimRelativePath>(path => path.Path == loaderPath.Path), cancellation.Token))
+			.Returns(attempt.Object);
+		string? programArguments = null;
+		Action<ProcessIdentity>? processStarted = null;
+		mocker.GetMock<IModOrganizerService>()
+			.Setup(x => x.StartModOrganizer(launch.ProgramPath, "-waitforclose",
+				It.IsAny<IReadOnlyDictionary<string, string>?>(), false, cancellation.Token,
+				It.IsAny<Action<ProcessIdentity>?>()))
+			.Callback<SkyrimRelativePath?, string?, IReadOnlyDictionary<string, string>?, bool, CancellationToken,
+				Action<ProcessIdentity>?>((_, arguments, _, _, _, callback) =>
+			{
+				programArguments = arguments;
+				processStarted = callback;
+				events.Add("launch");
+				callback!(root);
+			})
+			.Returns(Task.CompletedTask);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var task = await sut.CreateRunGameTask(launch, CancellationToken.None);
+		using var subject = new R3.Subject<MicroTaskStep>();
+
+		// Act
+		foreach (var microTask in task.MicroTasksProvider(CreateMicroTasksProviderContext(mocker)))
+		{
+			await microTask.Execute(subject, cancellation.Token);
+		}
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(programArguments, Is.EqualTo("-waitforclose"));
+			Assert.That(processStarted, Is.Not.Null);
+			Assert.That(events, Is.EqualTo(new[] { "launch", "attempt started", "attempt disposed" }));
+			mocker.GetMock<IGameTimeTracker>().Verify(
+				x => x.StartAttempt(It.Is<SkyrimRelativePath>(path => path.Path == loaderPath.Path), cancellation.Token),
+				Times.Once);
+			attempt.Verify(x => x.ProcessStarted(root), Times.Once);
+			attempt.Verify(x => x.Dispose(), Times.Once);
+		});
+	}
+
+	[Test]
+	public async Task RunGame_DisableGameTimeTracking_DoesNotTrackOrPassArgumentsOrCallback()
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim", DisableGameTimeTracking = true });
+		mocker.Use<IEnumerable<IGameEnvironmentProvider>>([]);
+		mocker.GetMock<IFeedProvider>().Setup(x => x.GetModpackFeedItems(CancellationToken.None)).ReturnsAsync([]);
+		var factory = mocker.GetMock<IMicroTasksFactory>();
+		factory.Setup(x => x.CreateDelegateMicroTask(
+				It.IsAny<Func<R3.ISubject<MicroTaskStep>, CancellationToken, ValueTask>>(), It.IsAny<MicroTaskDescription>()))
+			.Returns<Func<R3.ISubject<MicroTaskStep>, CancellationToken, ValueTask>, MicroTaskDescription>(
+				(func, description) => new DelegateMicroTask(description, func));
+		var launch = new GameLaunch("Skyrim", new SkyrimRelativePath("skse64_loader.exe"));
+		using var cancellation = new CancellationTokenSource();
+		Action<ProcessIdentity>? processStarted = null;
+		mocker.GetMock<IModOrganizerService>()
+			.Setup(x => x.StartModOrganizer(launch.ProgramPath, null, It.IsAny<IReadOnlyDictionary<string, string>?>(), false,
+				cancellation.Token, null))
+			.Callback<SkyrimRelativePath?, string?, IReadOnlyDictionary<string, string>?, bool, CancellationToken,
+				Action<ProcessIdentity>?>((_, _, _, _, _, callback) => processStarted = callback)
+			.Returns(Task.CompletedTask);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var task = await sut.CreateRunGameTask(launch, CancellationToken.None);
+		using var subject = new R3.Subject<MicroTaskStep>();
+
+		// Act
+		foreach (var microTask in task.MicroTasksProvider(CreateMicroTasksProviderContext(mocker)))
+		{
+			await microTask.Execute(subject, cancellation.Token);
+		}
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(processStarted, Is.Null);
+			mocker.GetMock<IGameTimeTracker>().Verify(
+				x => x.StartAttempt(It.IsAny<SkyrimRelativePath>(), It.IsAny<CancellationToken>()), Times.Never);
+		});
+	}
+
+	[TestCase(null)]
+	[TestCase("BethINI Standalone/BethINI.exe")]
+	[TestCase("nested/skse64_loader.exe")]
+	public async Task RunGame_NonRootProgram_DoesNotTrackOrPassArgumentsOrCallback(string? relativePath)
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		mocker.Use<IEnumerable<IGameEnvironmentProvider>>([]);
+		mocker.GetMock<IFeedProvider>().Setup(x => x.GetModpackFeedItems(CancellationToken.None)).ReturnsAsync([]);
+		var factory = mocker.GetMock<IMicroTasksFactory>();
+		factory.Setup(x => x.CreateDelegateMicroTask(
+				It.IsAny<Func<R3.ISubject<MicroTaskStep>, CancellationToken, ValueTask>>(), It.IsAny<MicroTaskDescription>()))
+			.Returns<Func<R3.ISubject<MicroTaskStep>, CancellationToken, ValueTask>, MicroTaskDescription>(
+				(func, description) => new DelegateMicroTask(description, func));
+		SkyrimRelativePath? programPath = relativePath is null ? null : new SkyrimRelativePath(relativePath);
+		var launch = new GameLaunch("Program", programPath);
+		using var cancellation = new CancellationTokenSource();
+		Action<ProcessIdentity>? processStarted = null;
+		mocker.GetMock<IModOrganizerService>()
+			.Setup(x => x.StartModOrganizer(programPath, null, It.IsAny<IReadOnlyDictionary<string, string>?>(), false,
+				cancellation.Token, null))
+			.Callback<SkyrimRelativePath?, string?, IReadOnlyDictionary<string, string>?, bool, CancellationToken,
+				Action<ProcessIdentity>?>((_, _, _, _, _, callback) => processStarted = callback)
+			.Returns(Task.CompletedTask);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var task = await sut.CreateRunGameTask(launch, CancellationToken.None);
+		using var subject = new R3.Subject<MicroTaskStep>();
+
+		// Act
+		foreach (var microTask in task.MicroTasksProvider(CreateMicroTasksProviderContext(mocker)))
+		{
+			await microTask.Execute(subject, cancellation.Token);
+		}
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(processStarted, Is.Null);
+			mocker.GetMock<IGameTimeTracker>().Verify(
+				x => x.StartAttempt(It.IsAny<SkyrimRelativePath>(), It.IsAny<CancellationToken>()), Times.Never);
+		});
+	}
+
+	[Test]
+	public async Task RunGame_LaunchFails_DisposesAttemptAndPropagatesFailure()
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		mocker.Use<IEnumerable<IGameEnvironmentProvider>>([]);
+		mocker.GetMock<IFeedProvider>().Setup(x => x.GetModpackFeedItems(CancellationToken.None)).ReturnsAsync([]);
+		var factory = mocker.GetMock<IMicroTasksFactory>();
+		factory.Setup(x => x.CreateDelegateMicroTask(
+				It.IsAny<Func<R3.ISubject<MicroTaskStep>, CancellationToken, ValueTask>>(), It.IsAny<MicroTaskDescription>()))
+			.Returns<Func<R3.ISubject<MicroTaskStep>, CancellationToken, ValueTask>, MicroTaskDescription>(
+				(func, description) => new DelegateMicroTask(description, func));
+		var loaderPath = new SkyrimRelativePath("skse64_loader.exe");
+		var launch = new GameLaunch("Skyrim", loaderPath);
+		var failure = new InvalidOperationException("launch failed");
+		var attempt = mocker.GetMock<IGameTimeAttempt>();
+		attempt.Setup(x => x.Dispose());
+		mocker.GetMock<IGameTimeTracker>()
+			.Setup(x => x.StartAttempt(
+				It.Is<SkyrimRelativePath>(path => path.Path == loaderPath.Path), CancellationToken.None))
+			.Returns(attempt.Object);
+		mocker.GetMock<IModOrganizerService>()
+			.Setup(x => x.StartModOrganizer(launch.ProgramPath, "-waitforclose",
+				It.IsAny<IReadOnlyDictionary<string, string>?>(), false, CancellationToken.None,
+				It.IsAny<Action<ProcessIdentity>?>()))
+			.ThrowsAsync(failure);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var task = await sut.CreateRunGameTask(launch, CancellationToken.None);
+		using var subject = new R3.Subject<MicroTaskStep>();
+
+		// Act
+		// Assert
+		Assert.That(async () =>
+		{
+			foreach (var microTask in task.MicroTasksProvider(CreateMicroTasksProviderContext(mocker)))
+			{
+				await microTask.Execute(subject, CancellationToken.None);
+			}
+		}, Throws.Exception.SameAs(failure));
+		Assert.Multiple(() =>
+		{
+			mocker.GetMock<IGameTimeTracker>().Verify(
+				x => x.StartAttempt(
+					It.Is<SkyrimRelativePath>(path => path.Path == loaderPath.Path), CancellationToken.None),
+				Times.Once);
+			attempt.Verify(x => x.ProcessStarted(It.IsAny<ProcessIdentity>()), Times.Never);
+			attempt.Verify(x => x.Dispose(), Times.Once);
+		});
+	}
+
 	[Test]
 	public async Task CreateRunGameTask_FeedOffersNoModpack_ReturnsRunTaskWithoutInstallDependency()
 	{

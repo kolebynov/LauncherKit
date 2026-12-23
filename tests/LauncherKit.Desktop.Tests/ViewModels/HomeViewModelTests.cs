@@ -48,6 +48,47 @@ public sealed class HomeViewModelTests
 		Assert.That(sut.LauncherChangelogToShow, Is.Null);
 	}
 
+	[Test]
+	public async Task GameTime_Zero_IsNullAndCheckpointsUpdateWhileActive()
+	{
+		using var events = new Subject<AppTaskQueue.Event>();
+		using var beta = new Subject<Unit>();
+		using var gameTime = new BehaviorSubject<TimeSpan>(TimeSpan.Zero);
+		var mocker = CreateMocker(events, beta, gameTime);
+		mocker.GetMock<IGlobalKeyValueStorage>().Setup(x => x.HasKey(It.IsAny<string>())).Returns(true);
+		using var sut = mocker.CreateInstance<HomeViewModel>();
+		using var activation = await sut.Activator.Activate(CancellationToken.None);
+		Assert.That(sut.GameTime, Is.Null);
+
+		var total = TimeSpan.FromHours(123) + TimeSpan.FromMinutes(45);
+		gameTime.OnNext(total);
+		Assert.That(sut.GameTime, Is.EqualTo(total));
+
+		gameTime.OnNext(TimeSpan.Zero);
+		Assert.That(sut.GameTime, Is.Null);
+	}
+
+	[Test]
+	public async Task GameTime_SavedValue_IsReplayedOnReactivation()
+	{
+		using var events = new Subject<AppTaskQueue.Event>();
+		using var beta = new Subject<Unit>();
+		using var gameTime = new BehaviorSubject<TimeSpan>(TimeSpan.FromMinutes(10));
+		var mocker = CreateMocker(events, beta, gameTime);
+		mocker.GetMock<IGlobalKeyValueStorage>().Setup(x => x.HasKey(It.IsAny<string>())).Returns(true);
+		using var sut = mocker.CreateInstance<HomeViewModel>();
+		var firstActivation = await sut.Activator.Activate(CancellationToken.None);
+		Assert.That(sut.GameTime, Is.EqualTo(TimeSpan.FromMinutes(10)));
+
+		firstActivation.Dispose();
+		var checkpoint = TimeSpan.FromMinutes(20);
+		gameTime.OnNext(checkpoint);
+		Assert.That(sut.GameTime, Is.EqualTo(TimeSpan.FromMinutes(10)));
+
+		using var reactivation = await sut.Activator.Activate(CancellationToken.None);
+		Assert.That(sut.GameTime, Is.EqualTo(checkpoint));
+	}
+
 	[TestCase(0)]
 	[TestCase(3)]
 	public async Task DeleteOldSaves_ForwardsKeepCountAndReportsUnmodifiedOutcomeAfterCommandCompletes(int keep)
@@ -292,17 +333,20 @@ public sealed class HomeViewModelTests
 			parsed, isInstalled);
 	}
 
-	private static AutoMocker CreateMocker(Subject<AppTaskQueue.Event> events, Subject<Unit> beta)
+	private static AutoMocker CreateMocker(Subject<AppTaskQueue.Event> events, Subject<Unit> beta,
+		Observable<TimeSpan>? gameTime = null)
 	{
-		var mocker = CreateMocker(events, beta, ImmediateUiDispatcher.Instance);
+		var mocker = CreateMocker(events, beta, ImmediateUiDispatcher.Instance, gameTime);
 		mocker.Use<IInstallationService>(mocker.CreateInstance<InstallationService>());
 		return mocker;
 	}
 
-	private static AutoMocker CreateMocker(Subject<AppTaskQueue.Event> events, Subject<Unit> beta, IUiDispatcher dispatcher)
+	private static AutoMocker CreateMocker(Subject<AppTaskQueue.Event> events, Subject<Unit> beta, IUiDispatcher dispatcher,
+		Observable<TimeSpan>? gameTime = null)
 	{
 		var mocker = new AutoMocker(MockBehavior.Strict);
 		mocker.Use(dispatcher);
+		mocker.GetMock<IGameTimeTracker>().SetupGet(x => x.GameTime).Returns(gameTime ?? Observable.Return(TimeSpan.Zero));
 		mocker.GetMock<IAppTaskQueue>().SetupGet(x => x.Events).Returns(events);
 		var provider = mocker.GetMock<IModpackVersionProvider>();
 		provider.SetupGet(x => x.InstalledModpackVersion).Returns(NuGetVersion.Parse("3.2.0"));

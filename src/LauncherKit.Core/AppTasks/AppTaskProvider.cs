@@ -28,6 +28,9 @@ public sealed class AppTaskProvider : IAppTaskProvider
 	public const string InstallModpackComponentTaskIdPrefix = "InstallModpackComponent_";
 	public const string UninstallModpackTaskId = "UninstallModpack";
 
+	private const string SkseLoaderExecutableName = "skse64_loader.exe";
+	private const string WaitForCloseArgument = "-waitforclose";
+
 	private readonly AppSettings _appSettings;
 	private readonly LauncherProductOptions _product;
 	private readonly IApplicationLifetime _applicationLifetime;
@@ -40,13 +43,14 @@ public sealed class AppTaskProvider : IAppTaskProvider
 	private readonly ISkyrimInstallationChecker _skyrimInstallationChecker;
 	private readonly IModpackVersionProvider _modpackVersionProvider;
 	private readonly IEnumerable<IGameEnvironmentProvider> _gameEnvironmentProviders;
+	private readonly IGameTimeTracker _gameTimeTracker;
 
 	public AppTaskProvider(IOptionsSnapshot<AppSettings> appSettings, IApplicationLifetime applicationLifetime,
 		IFeedProvider feedProvider, IFileStorageService fileStorageService, IInstallAppTaskProvider installAppTaskProvider,
 		IModOrganizerService modOrganizerService, IPrerequisitesAppTaskProvider prerequisitesAppTaskProvider,
 		IProcessRunner processRunner, ISkyrimInstallationChecker skyrimInstallationChecker,
 		IModpackVersionProvider modpackVersionProvider, IOptions<LauncherProductOptions> product,
-		IEnumerable<IGameEnvironmentProvider> gameEnvironmentProviders)
+		IEnumerable<IGameEnvironmentProvider> gameEnvironmentProviders, IGameTimeTracker gameTimeTracker)
 	{
 		_appSettings = appSettings.Value;
 		_product = product.Value;
@@ -60,6 +64,7 @@ public sealed class AppTaskProvider : IAppTaskProvider
 		_skyrimInstallationChecker = skyrimInstallationChecker;
 		_modpackVersionProvider = modpackVersionProvider;
 		_gameEnvironmentProviders = gameEnvironmentProviders;
+		_gameTimeTracker = gameTimeTracker;
 	}
 
 	/// <summary>
@@ -105,7 +110,31 @@ public sealed class AppTaskProvider : IAppTaskProvider
 			}
 		}
 
-		await _modOrganizerService.StartModOrganizer(launch.ProgramPath, null, environment, false, cancellationToken);
+		// Tracking never changes the launch: the attempt only observes the process the launch actually starts.
+		var loaderPath = GetTrackedLoaderPath(launch);
+		using var attempt = loaderPath is { } trackedLoader
+			? _gameTimeTracker.StartAttempt(trackedLoader, cancellationToken)
+			: null;
+		var programArguments = attempt is null ? null : WaitForCloseArgument;
+		Action<ProcessIdentity>? processStarted = attempt is null ? null : attempt.ProcessStarted;
+		await _modOrganizerService.StartModOrganizer(launch.ProgramPath, programArguments, environment, false,
+			cancellationToken, processStarted);
+	}
+
+	private SkyrimRelativePath? GetTrackedLoaderPath(GameLaunch launch)
+	{
+		if (_appSettings.DisableGameTimeTracking || launch.ProgramPath is not { } programPath ||
+			string.IsNullOrEmpty(_appSettings.SkyrimDirectory))
+		{
+			return null;
+		}
+
+		var skyrimDirectory = _appSettings.SkyrimDirectory;
+		var rootLoaderPath = new SkyrimRelativePath(SkseLoaderExecutableName);
+		return string.Equals(programPath.ToAbsolute(skyrimDirectory), rootLoaderPath.ToAbsolute(skyrimDirectory),
+			StringComparison.OrdinalIgnoreCase)
+			? programPath
+			: null;
 	}
 
 	public AppTask CreateUpdateLauncherTask(DownloadInfo downloadInfo, NuGetVersion version) =>
