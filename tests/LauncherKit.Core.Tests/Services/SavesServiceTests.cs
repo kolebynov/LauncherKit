@@ -42,7 +42,7 @@ public sealed class SavesServiceTests
 			.Returns(new TempStorageService.TempDirectoryHandle(outputDirectory, mocker.Get<IFileSystemUtils>()));
 		mocker.GetMock<IProcessRunner>()
 			.Setup(x => x.StartProcess(It.Is<ProcessStartInfo>(info => info.FileName == outputDirectory && info.UseShellExecute),
-				CancellationToken.None, null))
+				CancellationToken.None, null, null))
 			.ReturnsAsync(0);
 		var sut = mocker.CreateInstance<SavesService>();
 
@@ -143,7 +143,7 @@ public sealed class SavesServiceTests
 		var mocker = CreateMocker(new SavesLocation("Second", temp.Path, false));
 		mocker.GetMock<IProcessRunner>()
 			.Setup(x => x.StartProcess(It.Is<ProcessStartInfo>(info => info.FileName == temp.Path && info.UseShellExecute),
-				CancellationToken.None, null))
+				CancellationToken.None, null, null))
 			.ReturnsAsync(0);
 		var sut = mocker.CreateInstance<SavesService>();
 

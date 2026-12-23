@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using LauncherKit.Core.Services;
+using LauncherKit.Core.Services.Abstractions;
 
 namespace LauncherKit.Core.Tests.Services;
 
@@ -191,6 +192,110 @@ public sealed class ProcessRunnerTests
 				x.Message.EndsWith("[Process: cmd.exe] ", StringComparison.Ordinal)), Is.False);
 			Assert.That(entries.Count(x => x.Level == LogLevel.Error), Is.EqualTo(1));
 		});
+	}
+
+	[Test]
+	public async Task StartProcess_ProcessStartedCallback_ReceivesActualIdentityBeforeExitWait()
+	{
+		// Arrange
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		mocker.Use<ILogger<ProcessRunner>>(NullLogger<ProcessRunner>.Instance);
+		var sut = mocker.CreateInstance<ProcessRunner>();
+		using var cancellation = new CancellationTokenSource();
+		ProcessIdentity? captured = null;
+		var called = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		// Act
+		var task = sut.StartProcess(CreateStartInfo("ping 127.0.0.1 -t"), cancellation.Token, null, identity =>
+		{
+			captured = identity;
+			called.TrySetResult();
+		});
+		try
+		{
+			await called.Task.WaitAsync(TimeSpan.FromSeconds(5));
+			var stillRunning = !task.IsCompleted;
+
+			// Assert
+			Assert.Multiple(() =>
+			{
+				Assert.That(captured, Is.Not.Null);
+				Assert.That(captured!.Value.ProcessId, Is.GreaterThan(0));
+				Assert.That(captured.Value.CreationTimeUtc.Kind, Is.EqualTo(DateTimeKind.Utc));
+				Assert.That(captured.Value.CreationTimeUtc, Is.LessThanOrEqualTo(DateTime.UtcNow.AddSeconds(1)));
+				Assert.That(stillRunning, Is.True);
+			});
+		}
+		finally
+		{
+			await cancellation.CancelAsync();
+			try
+			{
+				await task.WaitAsync(TimeSpan.FromSeconds(5));
+			}
+			catch (OperationCanceledException)
+			{
+			}
+		}
+
+		Assert.That(async () => await task, Throws.InstanceOf<OperationCanceledException>());
+	}
+
+	[Test]
+	public void StartProcess_ProcessStartFails_CallbackIsNotInvoked()
+	{
+		// Arrange
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		mocker.Use<ILogger<ProcessRunner>>(NullLogger<ProcessRunner>.Instance);
+		var sut = mocker.CreateInstance<ProcessRunner>();
+		var missingExecutable = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.exe");
+		var startInfo = new ProcessStartInfo(missingExecutable) { UseShellExecute = false };
+		var invoked = false;
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.StartProcess(startInfo, CancellationToken.None, null, _ => invoked = true),
+			Throws.InstanceOf<System.ComponentModel.Win32Exception>());
+		Assert.That(invoked, Is.False);
+	}
+
+	[Test]
+	public async Task StartProcess_ProcessStartedCallbackThrows_LaunchStillCompletes()
+	{
+		// Arrange
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var logger = new RecordingLogger<ProcessRunner>();
+		mocker.Use<ILogger<ProcessRunner>>(logger);
+		var sut = mocker.CreateInstance<ProcessRunner>();
+
+		// Act
+		var exitCode = await sut.StartProcess(CreateStartInfo("exit 0"), CancellationToken.None, null,
+			_ => throw new InvalidOperationException("tracking failed"));
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(exitCode, Is.EqualTo(0));
+			Assert.That(logger.Entries.Any(x => x.Level == LogLevel.Warning &&
+				x.Message.Contains("Process started callback failed", StringComparison.Ordinal)), Is.True);
+		});
+	}
+
+	[Test]
+	public async Task StartProcessAndAssertSuccess_ProcessStartedCallback_IsForwarded()
+	{
+		// Arrange
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		mocker.Use<ILogger<ProcessRunner>>(NullLogger<ProcessRunner>.Instance);
+		var sut = mocker.CreateInstance<ProcessRunner>();
+		ProcessIdentity? captured = null;
+
+		// Act
+		await sut.StartProcessAndAssertSuccess(CreateStartInfo("exit 0"), false, CancellationToken.None, null,
+			identity => captured = identity);
+
+		// Assert
+		Assert.That(captured, Is.Not.Null);
 	}
 
 	private static ProcessStartInfo CreateStartInfo(string command) => new("cmd.exe", $"/d /c {command}")

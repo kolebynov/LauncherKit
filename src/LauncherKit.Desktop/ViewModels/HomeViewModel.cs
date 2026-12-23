@@ -50,6 +50,9 @@ public partial class HomeViewModel : BaseActivatableViewModel, IDisposable
 	public partial LauncherFeedItem? LauncherChangelogToShow { get; private set; }
 	[ObservableProperty]
 	public partial AppTaskViewModel? AppTaskViewModel { get; private set; }
+	/// <summary>Recorded game time, or <see langword="null"/> when none has been recorded yet.</summary>
+	[ObservableProperty]
+	public partial TimeSpan? GameTime { get; private set; }
 	/// <summary>
 	/// Whether a modpack removal is queued (waiting, running, or failed until resumed or cancelled); launching the game
 	/// or its tools is pointless meanwhile.
@@ -71,7 +74,8 @@ public partial class HomeViewModel : BaseActivatableViewModel, IDisposable
 		IModpackVersionProvider modpackVersionProvider, IUpdateProvider updateProvider,
 		ModCategoriesViewModel modCategoriesViewModel, IFeedProvider feedProvider,
 		IAppLogsCollector appLogsCollector,
-		IAppVersionProvider appVersionProvider, IGlobalKeyValueStorage globalKeyValueStorage, IUiDispatcher dispatcher)
+		IAppVersionProvider appVersionProvider, IGlobalKeyValueStorage globalKeyValueStorage, IGameTimeTracker gameTimeTracker,
+		IUiDispatcher dispatcher)
 	{
 		_appTaskProvider = appTaskProvider;
 		_installations = installations;
@@ -113,6 +117,8 @@ public partial class HomeViewModel : BaseActivatableViewModel, IDisposable
 
 		this.WhenActivated(async (d, ct) =>
 		{
+			gameTimeTracker.GameTime.ObserveOnUi(dispatcher)
+				.Subscribe(total => GameTime = total > TimeSpan.Zero ? total : null).AddTo(d);
 			modpackVersionProvider.ObservePropertyChanged(x => x.InstalledModpackVersion)
 				.ObserveOnUi(dispatcher)
 				.SubscribeAwait(async (version, token) =>

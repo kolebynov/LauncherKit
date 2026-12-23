@@ -52,13 +52,16 @@ public sealed class ServiceCollectionExtensionsTests
 		{
 			scoped.GetRequiredService<IAppTaskQueue>(),
 			scoped.GetRequiredService<IFeedProvider>(),
+			scoped.GetRequiredService<IGameTimeTracker>(),
 			scoped.GetRequiredService<IModOrganizerService>(),
 			scoped.GetRequiredService<IFileStorageService>(),
 			scoped.GetRequiredService<ISettingsService>(),
+			scoped.GetRequiredService<ISkyrimProcessProbe>(),
 			scoped.GetRequiredService<IUpdateProvider>(),
 		};
 
 		Assert.That(resolved, Has.All.Not.Null);
+		Assert.That(provider.GetRequiredService<IOptions<AppSettings>>().Value.DisableGameTimeTracking, Is.False);
 	}
 
 	[Test]
@@ -70,6 +73,7 @@ public sealed class ServiceCollectionExtensionsTests
 		{
 			["App:AppDataDirectory"] = temp.Path,
 			["App:SkyrimDirectory"] = temp.Path,
+			["App:DisableGameTimeTracking"] = "true",
 			["Feed:FeedPath"] = "feedV12.json",
 			["Urls:Feed:MainUrl"] = "https://main.example",
 			["Urls:Feed:ProxyUrl"] = "https://proxy.example",
@@ -102,6 +106,7 @@ public sealed class ServiceCollectionExtensionsTests
 		Assert.Multiple(() =>
 		{
 			Assert.That(app.AppDataDirectory, Is.EqualTo(temp.Path));
+			Assert.That(app.DisableGameTimeTracking, Is.True);
 			Assert.That(feed.FeedPath, Is.EqualTo("feedV12.json"));
 			Assert.That(urls.Urls.Keys, Is.EquivalentTo(new[] { "Feed", "Analytics" }));
 			Assert.That(urls.Urls["Feed"].MainUrl, Is.EqualTo(new Uri("https://main.example")));

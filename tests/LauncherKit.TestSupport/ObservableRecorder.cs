@@ -7,26 +7,67 @@ namespace LauncherKit.TestSupport;
 /// </summary>
 public sealed class ObservableRecorder<T> : IDisposable
 {
+	private readonly Lock _sync = new();
 	private readonly List<T> _values = [];
 	private readonly IDisposable _subscription;
+	private Exception? _error;
+	private bool _isCompleted;
 
 	public ObservableRecorder(Observable<T> source)
 	{
 		ArgumentNullException.ThrowIfNull(source);
-		_subscription = source.Subscribe(_values.Add, OnCompleted);
+		_subscription = source.Subscribe(OnNext, OnCompleted);
 	}
 
-	public IReadOnlyList<T> Values => _values;
+	public IReadOnlyList<T> Values
+	{
+		get
+		{
+			lock (_sync)
+			{
+				return _values.ToArray();
+			}
+		}
+	}
 
-	public Exception? Error { get; private set; }
+	public Exception? Error
+	{
+		get
+		{
+			lock (_sync)
+			{
+				return _error;
+			}
+		}
+	}
 
-	public bool IsCompleted { get; private set; }
+	public bool IsCompleted
+	{
+		get
+		{
+			lock (_sync)
+			{
+				return _isCompleted;
+			}
+		}
+	}
 
 	public void Dispose() => _subscription.Dispose();
 
+	private void OnNext(T value)
+	{
+		lock (_sync)
+		{
+			_values.Add(value);
+		}
+	}
+
 	private void OnCompleted(Result result)
 	{
-		IsCompleted = true;
-		Error = result.Exception;
+		lock (_sync)
+		{
+			_isCompleted = true;
+			_error = result.Exception;
+		}
 	}
 }

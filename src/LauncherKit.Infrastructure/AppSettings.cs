@@ -7,6 +7,12 @@ public sealed class AppSettings
 	public string? SkyrimDirectory { get; set; }
 
 	/// <summary>
+	/// Whether game launches skip recording game time. Applied on the next launcher start; previously recorded time is
+	/// kept and still shown.
+	/// </summary>
+	public bool DisableGameTimeTracking { get; set; }
+
+	/// <summary>
 	/// The UI language, <c>en</c> or <c>ru</c>. Any other value, including <see langword="null"/> and empty, means it
 	/// was never chosen: the first setup then asks for it.
 	/// </summary>

@@ -118,8 +118,8 @@ public sealed class SevenZipServiceTests
 		SetupListing(runner, "l \"archive.7z\"  -sccUTF-8", 1024);
 		runner.Setup(x => x.StartProcessAndAssertSuccess(
 				It.Is<ProcessStartInfo>(info => info.Arguments.StartsWith("x ", StringComparison.Ordinal)),
-				true, CancellationToken.None, It.IsAny<Action<string?>?>()))
-			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?>((_, _, _, output) => output!(" 40%"))
+				true, CancellationToken.None, It.IsAny<Action<string?>?>(), It.IsAny<Action<ProcessIdentity>?>()))
+			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?, Action<ProcessIdentity>?>((_, _, _, output, _) => output!(" 40%"))
 			.ThrowsAsync(new InvalidOperationException("Process 7z.exe exited with code 2"));
 		mocker.GetMock<IDiskSpaceChecker>().Setup(x => x.CheckAvailableDiskSpace("destination", 1024));
 		var sut = mocker.CreateInstance<SevenZipService>();
@@ -141,14 +141,14 @@ public sealed class SevenZipServiceTests
 		var runner = mocker.GetMock<IProcessRunner>();
 		runner.Setup(x => x.StartProcessAndAssertSuccess(
 				It.Is<ProcessStartInfo>(info => info.Arguments.StartsWith("l ", StringComparison.Ordinal)),
-				true, cancellation.Token, It.IsAny<Action<string?>?>()))
-			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?>((_, _, _, output) => WriteListing(output!, 1024))
+				true, cancellation.Token, It.IsAny<Action<string?>?>(), It.IsAny<Action<ProcessIdentity>?>()))
+			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?, Action<ProcessIdentity>?>((_, _, _, output, _) => WriteListing(output!, 1024))
 			.Returns(Task.CompletedTask);
 		Action<string?>? extractionOutput = null;
 		runner.Setup(x => x.StartProcessAndAssertSuccess(
 				It.Is<ProcessStartInfo>(info => info.Arguments.StartsWith("x ", StringComparison.Ordinal)),
-				true, cancellation.Token, It.IsAny<Action<string?>?>()))
-			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?>((_, _, _, output) =>
+				true, cancellation.Token, It.IsAny<Action<string?>?>(), It.IsAny<Action<ProcessIdentity>?>()))
+			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?, Action<ProcessIdentity>?>((_, _, _, output, _) =>
 			{
 				extractionOutput = output;
 				output!(" 30%");
@@ -178,7 +178,7 @@ public sealed class SevenZipServiceTests
 				It.Is<ProcessStartInfo>(info => info.FileName.EndsWith("7z.exe", StringComparison.Ordinal)),
 				true,
 				CancellationToken.None,
-				It.IsAny<Action<string?>?>()))
+				It.IsAny<Action<string?>?>(), It.IsAny<Action<ProcessIdentity>?>()))
 			.ThrowsAsync(new InvalidOperationException("listing failed"));
 		var sut = mocker.CreateInstance<SevenZipService>();
 
@@ -200,8 +200,8 @@ public sealed class SevenZipServiceTests
 					info.Arguments == "l \"archive.7z\" \"FOMOD/ModuleConfig.xml\" -sccUTF-8"),
 				true,
 				CancellationToken.None,
-				It.IsAny<Action<string?>?>()))
-			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?>((_, _, _, output) =>
+				It.IsAny<Action<string?>?>(), It.IsAny<Action<ProcessIdentity>?>()))
+			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?, Action<ProcessIdentity>?>((_, _, _, output, _) =>
 			{
 				output!("------------------- ----- ------------ ------------  ------------------------");
 				if (isListed)
@@ -236,8 +236,8 @@ public sealed class SevenZipServiceTests
 					info.CreateNoWindow && !info.UseShellExecute && info.Arguments == expectedArguments),
 				true,
 				CancellationToken.None,
-				It.IsAny<Action<string?>?>()))
-			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?>((_, _, _, output) => writeOutput?.Invoke(output!))
+				It.IsAny<Action<string?>?>(), It.IsAny<Action<ProcessIdentity>?>()))
+			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?, Action<ProcessIdentity>?>((_, _, _, output, _) => writeOutput?.Invoke(output!))
 			.Returns(Task.CompletedTask);
 
 	private static void WriteListing(Action<string?> output, long extractedSize)
@@ -258,8 +258,8 @@ public sealed class SevenZipServiceTests
 				info.Arguments == expectedArguments),
 			true,
 			CancellationToken.None,
-			It.IsAny<Action<string?>?>()))
-			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?>((_, _, _, output) =>
+			It.IsAny<Action<string?>?>(), It.IsAny<Action<ProcessIdentity>?>()))
+			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?, Action<ProcessIdentity>?>((_, _, _, output, _) =>
 				WriteListing(output!, extractedSize))
 			.Returns(Task.CompletedTask);
 	}
