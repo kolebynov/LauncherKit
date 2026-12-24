@@ -4,7 +4,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using R3;
-using LauncherKit.Core.Models;
 using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
 using LauncherKit.TestSupport;
@@ -16,16 +15,13 @@ public sealed class GameTimeTrackerTests
 {
 	private const string GameTimeTicksKey = "GameTimeTicks";
 	private static readonly DateTimeOffset Start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-	private static readonly ProcessIdentity RootIdentity = new(1234, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-	private static readonly TimeSpan DiscoveryInterval = TimeSpan.FromSeconds(1);
-	private static readonly SkyrimRelativePath LoaderPath = new("skse64_loader.exe");
 
 	[Test]
 	public void Constructor_StoredTotal_ReplaysLoadedValueWithoutWriting()
 	{
 		// Arrange
 		var stored = TimeSpan.FromMinutes(12) + TimeSpan.FromSeconds(3);
-		var context = CreateTracker(stored.Ticks.ToString(CultureInfo.InvariantCulture));
+		var context = CreateTracker(Ticks(stored));
 
 		// Act
 		using var first = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
@@ -100,332 +96,243 @@ public sealed class GameTimeTrackerTests
 	}
 
 	[Test]
-	public async Task SessionExit_SavesElapsedTimeAndPublishesUpdate()
+	public async Task Track_CompletedTask_SkipsTimingWithoutWriting()
 	{
 		// Arrange
 		var context = CreateTracker();
-		var harness = new GameHarness(context.Mocker);
-		var control = harness.NextSession();
-		context.Probe.Setup(x => x.FindGame(It.IsAny<ProcessIdentity>(), LoaderPath))
-			.Returns(harness.Mock.Object);
 		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
-		using var attempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-		attempt.ProcessStarted(RootIdentity);
-		await TaskAssert.WithinTimeout(control.WaitStarted.Task);
+		context.Time.Advance(TimeSpan.FromSeconds(30));
 
 		// Act
-		context.Time.Advance(TimeSpan.FromSeconds(5));
-		control.Exit.TrySetResult();
+		await context.Tracker.Track(Task.CompletedTask);
 
 		// Assert
-		var expected = TimeSpan.FromSeconds(5);
-		await TaskAssert.Eventually(() => context.Writes.Count == 1 && recorder.Values.Count == 2 && harness.DisposeCount == 1,
-			"the session exit was not saved");
 		Assert.Multiple(() =>
 		{
-			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { expected.Ticks.ToString(CultureInfo.InvariantCulture) }));
-			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, expected }));
-			context.Probe.Verify(x => x.FindGame(RootIdentity, LoaderPath), Times.Once);
+			Assert.That(context.Writes, Is.Empty);
+			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero }));
 		});
 	}
 
 	[Test]
-	public async Task SessionCheckpointsAndExit_SaveExactElapsedTimeOnceEach()
+	public async Task Track_CompletedFaultedTask_SkipsTimingAndPropagatesFailure()
 	{
 		// Arrange
 		var context = CreateTracker();
-		var harness = new GameHarness(context.Mocker);
-		var control = harness.NextSession();
-		context.Probe.Setup(x => x.FindGame(It.IsAny<ProcessIdentity>(), LoaderPath))
-			.Returns(harness.Mock.Object);
 		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
-		using var attempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-		attempt.ProcessStarted(RootIdentity);
-		await TaskAssert.WithinTimeout(control.WaitStarted.Task);
+		var failure = new InvalidOperationException("launch already failed");
 
 		// Act
-		context.Time.Advance(TimeSpan.FromMinutes(1));
-		var oneMinute = TimeSpan.FromMinutes(1);
-		await TaskAssert.Eventually(() => context.Writes.Count == 1 && recorder.Values.Count == 2,
-			"the one-minute checkpoint was not saved");
-		context.Time.Advance(TimeSpan.FromSeconds(30));
-		control.Exit.TrySetResult();
+		// Assert
+		Assert.That(async () => await context.Tracker.Track(Task.FromException(failure)),
+			Throws.Exception.SameAs(failure));
+		Assert.Multiple(() =>
+		{
+			Assert.That(context.Writes, Is.Empty);
+			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero }));
+		});
+	}
+
+	[Test]
+	public async Task Track_LaunchSucceeds_SavesElapsedTimeAndPublishesUpdate()
+	{
+		// Arrange
+		var context = CreateTracker();
+		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
+		var launch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var tracked = context.Tracker.Track(launch.Task);
+		context.Time.Advance(TimeSpan.FromSeconds(5));
+		Assert.That(context.Writes, Is.Empty);
+
+		// Act
+		launch.TrySetResult();
+		await TaskAssert.WithinTimeout(tracked);
 
 		// Assert
-		var oneMinuteThirtySeconds = TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(30);
-		await TaskAssert.Eventually(() => context.Writes.Count == 2 && recorder.Values.Count == 3,
-			"the final remainder was not saved");
+		var expected = TimeSpan.FromSeconds(5);
+		Assert.Multiple(() =>
+		{
+			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { Ticks(expected) }));
+			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, expected }));
+		});
+		context.Time.Advance(TimeSpan.FromMinutes(2));
+		Assert.Multiple(() =>
+		{
+			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { Ticks(expected) }));
+			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, expected }));
+		});
+	}
+
+	[Test]
+	public async Task Track_CheckpointsEveryMinuteAndSavesRemainderAtCompletion()
+	{
+		// Arrange
+		var context = CreateTracker();
+		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
+		var launch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var tracked = context.Tracker.Track(launch.Task);
+		var oneMinute = TimeSpan.FromMinutes(1);
+
+		// Act
+		context.Time.Advance(TimeSpan.FromSeconds(59));
+		Assert.That(context.Writes, Is.Empty);
+		context.Time.Advance(TimeSpan.FromSeconds(1));
+		Assert.Multiple(() =>
+		{
+			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { Ticks(oneMinute) }));
+			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, oneMinute }));
+		});
+		context.Time.Advance(TimeSpan.FromSeconds(30));
+		launch.TrySetResult();
+		await TaskAssert.WithinTimeout(tracked);
+
+		// Assert
+		var oneMinuteThirtySeconds = oneMinute + TimeSpan.FromSeconds(30);
 		Assert.Multiple(() =>
 		{
 			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[]
 			{
-				oneMinute.Ticks.ToString(CultureInfo.InvariantCulture),
-				oneMinuteThirtySeconds.Ticks.ToString(CultureInfo.InvariantCulture),
+				Ticks(oneMinute),
+				Ticks(oneMinuteThirtySeconds),
 			}));
 			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, oneMinute, oneMinuteThirtySeconds }));
 		});
 	}
 
 	[Test]
-	public async Task Discovery_PollsWhileRootPending_ThenClaimsGame()
+	public async Task Track_LaunchFails_SavesElapsedTimeAndPropagatesFailure()
 	{
 		// Arrange
 		var context = CreateTracker();
-		var harness = new GameHarness(context.Mocker);
-		var control = harness.NextSession();
-		var calls = 0;
-		context.Probe.Setup(x => x.FindGame(It.IsAny<ProcessIdentity>(), LoaderPath))
-			.Returns<ProcessIdentity, SkyrimRelativePath>((_, _) =>
-				Interlocked.Increment(ref calls) == 1 ? null : harness.Mock.Object);
-		using var attempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-		attempt.ProcessStarted(RootIdentity);
+		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
+		var launch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var tracked = context.Tracker.Track(launch.Task);
+		context.Time.Advance(TimeSpan.FromSeconds(12));
+		var failure = new InvalidOperationException("launch failed");
 
 		// Act
-		await WaitForProbeCallsAsync(context.Time, () => Volatile.Read(ref calls), 2);
-		await TaskAssert.WithinTimeout(control.WaitStarted.Task);
-		context.Time.Advance(TimeSpan.FromSeconds(4));
-		control.Exit.TrySetResult();
+		launch.TrySetException(failure);
 
 		// Assert
-		var expected = TimeSpan.FromSeconds(4);
-		await TaskAssert.Eventually(() => context.Writes.Count == 1, "the game was not saved after polling");
+		Assert.That(async () => await TaskAssert.WithinTimeout(tracked), Throws.Exception.SameAs(failure));
+		var expected = TimeSpan.FromSeconds(12);
 		Assert.Multiple(() =>
 		{
-			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { expected.Ticks.ToString(CultureInfo.InvariantCulture) }));
-			context.Probe.Verify(x => x.FindGame(RootIdentity, LoaderPath), Times.Exactly(2));
-		});
-	}
-
-	[Test]
-	public async Task AttemptCompletedWhileProbeInFlight_RejectsResultAndDisposesGame()
-	{
-		// Arrange
-		var context = CreateTracker();
-		var game = context.Mocker.GetMock<ISkyrimGameProcess>();
-		var gameDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-		game.Setup(x => x.Dispose()).Callback(() => gameDisposed.TrySetResult());
-		var probeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-		using var releaseProbe = new ManualResetEventSlim();
-		context.Probe.Setup(x => x.FindGame(RootIdentity, LoaderPath))
-			.Returns<ProcessIdentity, SkyrimRelativePath>((_, _) =>
-			{
-				probeEntered.TrySetResult();
-				if (!releaseProbe.Wait(TimeSpan.FromSeconds(5)))
-				{
-					throw new TimeoutException("the probe result was not released");
-				}
-
-				return game.Object;
-			});
-		var attempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-		try
-		{
-			attempt.ProcessStarted(RootIdentity);
-			await TaskAssert.WithinTimeout(probeEntered.Task);
-
-			// Act
-			attempt.Dispose();
-			releaseProbe.Set();
-
-			// Assert
-			await TaskAssert.WithinTimeout(gameDisposed.Task);
-			Assert.Multiple(() =>
-			{
-				Assert.That(context.Writes, Is.Empty);
-				game.Verify(x => x.WaitForExitAsync(It.IsAny<CancellationToken>()), Times.Never);
-				context.Probe.Verify(x => x.FindGame(RootIdentity, LoaderPath), Times.Once);
-			});
-		}
-		finally
-		{
-			releaseProbe.Set();
-			attempt.Dispose();
-		}
-	}
-
-	[Test]
-	public async Task LaunchCancellationDuringProbe_RejectsMatchingGameWithoutSaving()
-	{
-		// Arrange
-		var context = CreateTracker();
-		var game = context.Mocker.GetMock<ISkyrimGameProcess>();
-		var gameDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-		game.Setup(x => x.Dispose()).Callback(() => gameDisposed.TrySetResult());
-		var probeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-		using var releaseProbe = new ManualResetEventSlim();
-		context.Probe.Setup(x => x.FindGame(RootIdentity, LoaderPath))
-			.Returns<ProcessIdentity, SkyrimRelativePath>((_, _) =>
-			{
-				probeEntered.TrySetResult();
-				if (!releaseProbe.Wait(TimeSpan.FromSeconds(5)))
-				{
-					throw new TimeoutException("the probe result was not released");
-				}
-
-				return game.Object;
-			});
-		using var launchCancellation = new CancellationTokenSource();
-		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
-		var attempt = context.Tracker.StartAttempt(LoaderPath, launchCancellation.Token);
-		try
-		{
-			attempt.ProcessStarted(RootIdentity);
-			await TaskAssert.WithinTimeout(probeEntered.Task);
-
-			// Act
-			await launchCancellation.CancelAsync();
-			releaseProbe.Set();
-
-			// Assert
-			await TaskAssert.WithinTimeout(gameDisposed.Task);
-			context.Time.Advance(DiscoveryInterval);
-			Assert.Multiple(() =>
-			{
-				Assert.That(context.Writes, Is.Empty);
-				Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero }));
-				game.Verify(x => x.WaitForExitAsync(It.IsAny<CancellationToken>()), Times.Never);
-				context.Probe.Verify(x => x.FindGame(RootIdentity, LoaderPath), Times.Once);
-			});
-		}
-		finally
-		{
-			releaseProbe.Set();
-			attempt.Dispose();
-		}
-	}
-
-	[Test]
-	public async Task LaunchCancellationAfterClaim_KeepsTrackingClaimedGame()
-	{
-		// Arrange
-		var context = CreateTracker();
-		var harness = new GameHarness(context.Mocker);
-		var control = harness.NextSession();
-		context.Probe.Setup(x => x.FindGame(It.IsAny<ProcessIdentity>(), LoaderPath))
-			.Returns(harness.Mock.Object);
-		using var launchCancellation = new CancellationTokenSource();
-		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
-		using var attempt = context.Tracker.StartAttempt(LoaderPath, launchCancellation.Token);
-		attempt.ProcessStarted(RootIdentity);
-		await TaskAssert.WithinTimeout(control.WaitStarted.Task);
-
-		// Act
-		await launchCancellation.CancelAsync();
-		context.Time.Advance(TimeSpan.FromSeconds(7));
-		control.Exit.TrySetResult();
-
-		// Assert
-		var expected = TimeSpan.FromSeconds(7);
-		await TaskAssert.Eventually(() => context.Writes.Count == 1 && harness.DisposeCount == 1 &&
-			recorder.Values.Count == 2, "the claimed game was not followed after launch cancellation");
-		Assert.Multiple(() =>
-		{
-			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { expected.Ticks.ToString(CultureInfo.InvariantCulture) }));
+			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { Ticks(expected) }));
 			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, expected }));
 		});
 	}
 
 	[Test]
-	public async Task WrapperCompletedBeforeGameExit_KeepsTrackingClaimedGame()
+	public async Task Track_LaunchCancelled_SavesElapsedTimeAndPropagatesCancellation()
 	{
 		// Arrange
 		var context = CreateTracker();
-		var harness = new GameHarness(context.Mocker);
-		var control = harness.NextSession();
-		context.Probe.Setup(x => x.FindGame(It.IsAny<ProcessIdentity>(), LoaderPath))
-			.Returns(harness.Mock.Object);
-		var attempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-		attempt.ProcessStarted(RootIdentity);
-		await TaskAssert.WithinTimeout(control.WaitStarted.Task);
+		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
+		var launch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		using var cancellation = new CancellationTokenSource();
+		var tracked = context.Tracker.Track(launch.Task);
+		context.Time.Advance(TimeSpan.FromSeconds(8));
 
 		// Act
-		attempt.Dispose();
-		context.Time.Advance(TimeSpan.FromSeconds(7));
-		control.Exit.TrySetResult();
+		cancellation.Cancel();
+		launch.TrySetCanceled(cancellation.Token);
 
 		// Assert
-		var expected = TimeSpan.FromSeconds(7);
-		await TaskAssert.Eventually(() => context.Writes.Count == 1 && harness.DisposeCount == 1,
-			"the claimed game was not followed after the wrapper completed");
-		Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { expected.Ticks.ToString(CultureInfo.InvariantCulture) }));
+		Assert.That(async () => await TaskAssert.WithinTimeout(tracked), Throws.InstanceOf<OperationCanceledException>());
+		var expected = TimeSpan.FromSeconds(8);
+		Assert.Multiple(() =>
+		{
+			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { Ticks(expected) }));
+			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, expected }));
+		});
 	}
 
 	[Test]
-	public async Task ScopeDisposal_FlushesClaimedGameWithoutWaitingForExitAndDisposesHandle()
+	public async Task Track_FailedAttemptThenRetry_ExcludesPauseBetweenAttempts()
 	{
 		// Arrange
 		var context = CreateTracker();
-		var harness = new GameHarness(context.Mocker);
-		var control = harness.NextSession();
-		context.Probe.Setup(x => x.FindGame(It.IsAny<ProcessIdentity>(), LoaderPath))
-			.Returns(harness.Mock.Object);
 		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
-		var attempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-		attempt.ProcessStarted(RootIdentity);
-		await TaskAssert.WithinTimeout(control.WaitStarted.Task);
+		var firstLaunch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var firstTracked = context.Tracker.Track(firstLaunch.Task);
+		context.Time.Advance(TimeSpan.FromSeconds(10));
+		var failure = new InvalidOperationException("launch failed");
+
+		// Act
+		firstLaunch.TrySetException(failure);
+		Assert.That(async () => await TaskAssert.WithinTimeout(firstTracked), Throws.Exception.SameAs(failure));
+		context.Time.Advance(TimeSpan.FromMinutes(5));
+		var secondLaunch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var secondTracked = context.Tracker.Track(secondLaunch.Task);
+		context.Time.Advance(TimeSpan.FromSeconds(20));
+		secondLaunch.TrySetResult();
+		await TaskAssert.WithinTimeout(secondTracked);
+
+		// Assert
+		var afterFirst = TimeSpan.FromSeconds(10);
+		var afterSecond = TimeSpan.FromSeconds(30);
+		Assert.Multiple(() =>
+		{
+			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { Ticks(afterFirst), Ticks(afterSecond) }));
+			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, afterFirst, afterSecond }));
+		});
+	}
+
+	[Test]
+	public async Task ScopeDisposal_FlushesRemainingTimeWithoutWaitingAndIgnoresLateCompletion()
+	{
+		// Arrange
+		var context = CreateTracker();
+		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
+		var launch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var tracked = context.Tracker.Track(launch.Task);
+		context.Time.Advance(TimeSpan.FromMinutes(1));
 		context.Time.Advance(TimeSpan.FromSeconds(2));
+		var oneMinute = TimeSpan.FromMinutes(1);
+		var expected = oneMinute + TimeSpan.FromSeconds(2);
 
 		// Act
 		context.Tracker.Dispose();
 
 		// Assert
-		var expected = TimeSpan.FromSeconds(2);
 		Assert.Multiple(() =>
 		{
-			Assert.That(control.Exit.Task.IsCompleted, Is.False);
-			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { expected.Ticks.ToString(CultureInfo.InvariantCulture) }));
-			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, expected }));
+			Assert.That(launch.Task.IsCompleted, Is.False);
+			Assert.That(tracked.IsCompleted, Is.False);
+			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { Ticks(oneMinute), Ticks(expected) }));
+			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, oneMinute, expected }));
 		});
-		await TaskAssert.WithinTimeout(control.Disposed.Task);
-		Assert.That(harness.DisposeCount, Is.EqualTo(1));
-		attempt.Dispose();
+		context.Time.Advance(TimeSpan.FromMinutes(5));
+		launch.TrySetResult();
+		await TaskAssert.WithinTimeout(tracked);
+		Assert.Multiple(() =>
+		{
+			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { Ticks(oneMinute), Ticks(expected) }));
+			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, oneMinute, expected }));
+		});
 	}
 
 	[Test]
-	public void Dispose_LateProcessStarted_IsIgnored()
+	public async Task Track_AfterDisposal_DoesNotTimeOrWrite()
 	{
 		// Arrange
 		var context = CreateTracker();
+		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
 		context.Tracker.Dispose();
+		var launch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
 		// Act
-		var attempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-		attempt.ProcessStarted(RootIdentity);
-		attempt.Dispose();
+		var tracked = context.Tracker.Track(launch.Task);
+		context.Time.Advance(TimeSpan.FromMinutes(2));
+		launch.TrySetResult();
+		await TaskAssert.WithinTimeout(tracked);
 
 		// Assert
 		Assert.Multiple(() =>
 		{
 			Assert.That(context.Writes, Is.Empty);
-			context.Probe.VerifyNoOtherCalls();
-		});
-	}
-
-	[Test]
-	public async Task ProbeFailure_LogsWarningAndEndsAttemptWithoutSaving()
-	{
-		// Arrange
-		var logger = new RecordingLogger<GameTimeTracker>();
-		var context = CreateTracker(logger: logger);
-		var failure = new IOException("process snapshot failed");
-		var called = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-		context.Probe.Setup(x => x.FindGame(It.IsAny<ProcessIdentity>(), LoaderPath))
-			.Callback<ProcessIdentity, SkyrimRelativePath>((_, _) => called.TrySetResult())
-			.Throws(failure);
-		var attempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-
-		// Act
-		attempt.ProcessStarted(RootIdentity);
-		await TaskAssert.WithinTimeout(called.Task);
-		await TaskAssert.Eventually(() => logger.Entries.Any(x => ReferenceEquals(x.Exception, failure)),
-			"the probe failure was not logged");
-		attempt.Dispose();
-
-		// Assert
-		Assert.Multiple(() =>
-		{
-			Assert.That(context.Writes, Is.Empty);
-			context.Probe.Verify(x => x.FindGame(RootIdentity, LoaderPath), Times.Once);
+			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero }));
 		});
 	}
 
@@ -435,10 +342,6 @@ public sealed class GameTimeTrackerTests
 		// Arrange
 		var logger = new RecordingLogger<GameTimeTracker>();
 		var context = CreateTracker(logger: logger);
-		var harness = new GameHarness(context.Mocker);
-		var control = harness.NextSession();
-		context.Probe.Setup(x => x.FindGame(It.IsAny<ProcessIdentity>(), LoaderPath))
-			.Returns(harness.Mock.Object);
 		var firstFailureLogged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		var failNextWrite = true;
 		var writeFailure = new IOException("disk full");
@@ -454,9 +357,8 @@ public sealed class GameTimeTrackerTests
 				}
 			});
 		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
-		using var attempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-		attempt.ProcessStarted(RootIdentity);
-		await TaskAssert.WithinTimeout(control.WaitStarted.Task);
+		var launch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var tracked = context.Tracker.Track(launch.Task);
 
 		// Act
 		context.Time.Advance(TimeSpan.FromMinutes(1));
@@ -464,19 +366,18 @@ public sealed class GameTimeTrackerTests
 		await TaskAssert.Eventually(() => logger.Entries.Any(x => ReferenceEquals(x.Exception, writeFailure)),
 			"the storage failure was not logged");
 		context.Time.Advance(TimeSpan.FromSeconds(30));
-		control.Exit.TrySetResult();
+		launch.TrySetResult();
+		await TaskAssert.WithinTimeout(tracked);
 
 		// Assert
 		var oneMinute = TimeSpan.FromMinutes(1);
 		var oneMinuteThirtySeconds = TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(30);
-		await TaskAssert.Eventually(() => context.Writes.Count == 2 && recorder.Values.Count == 2,
-			"the unsaved amount was not included in the next save");
 		Assert.Multiple(() =>
 		{
 			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[]
 			{
-				oneMinute.Ticks.ToString(CultureInfo.InvariantCulture),
-				oneMinuteThirtySeconds.Ticks.ToString(CultureInfo.InvariantCulture),
+				Ticks(oneMinute),
+				Ticks(oneMinuteThirtySeconds),
 			}));
 			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, oneMinuteThirtySeconds }));
 		});
@@ -487,78 +388,29 @@ public sealed class GameTimeTrackerTests
 	{
 		// Arrange
 		var initial = TimeSpan.FromMinutes(1);
-		var context = CreateTracker(initial.Ticks.ToString(CultureInfo.InvariantCulture));
-		var harness = new GameHarness(context.Mocker);
-		context.Probe.Setup(x => x.FindGame(It.IsAny<ProcessIdentity>(), LoaderPath))
-			.Returns(harness.Mock.Object);
+		var context = CreateTracker(Ticks(initial));
 		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
-
-		var firstControl = harness.NextSession();
-		var firstAttempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-		firstAttempt.ProcessStarted(RootIdentity);
-		await TaskAssert.WithinTimeout(firstControl.WaitStarted.Task);
+		var firstLaunch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var firstTracked = context.Tracker.Track(firstLaunch.Task);
 		context.Time.Advance(TimeSpan.FromSeconds(10));
-		firstControl.Exit.TrySetResult();
+		firstLaunch.TrySetResult();
+		await TaskAssert.WithinTimeout(firstTracked);
 		var afterFirst = initial + TimeSpan.FromSeconds(10);
-		await TaskAssert.Eventually(() => context.Writes.Count == 1 && harness.DisposeCount == 1,
-			"the first game session was not saved");
-		firstAttempt.Dispose();
-
-		var secondControl = harness.NextSession();
-		var secondAttempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-		secondAttempt.ProcessStarted(RootIdentity);
-		await TaskAssert.WithinTimeout(secondControl.WaitStarted.Task);
+		context.Time.Advance(TimeSpan.FromSeconds(1));
+		var secondLaunch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var secondTracked = context.Tracker.Track(secondLaunch.Task);
 
 		// Act
 		context.Time.Advance(TimeSpan.FromSeconds(20));
-		secondControl.Exit.TrySetResult();
+		secondLaunch.TrySetResult();
+		await TaskAssert.WithinTimeout(secondTracked);
 
 		// Assert
 		var afterSecond = initial + TimeSpan.FromSeconds(30);
-		await TaskAssert.Eventually(() => context.Writes.Count == 2 && harness.DisposeCount == 2,
-			"the second game session was not saved");
 		Assert.Multiple(() =>
 		{
-			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[]
-			{
-				afterFirst.Ticks.ToString(CultureInfo.InvariantCulture),
-				afterSecond.Ticks.ToString(CultureInfo.InvariantCulture),
-			}));
+			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { Ticks(afterFirst), Ticks(afterSecond) }));
 			Assert.That(recorder.Values, Is.EqualTo(new[] { initial, afterFirst, afterSecond }));
-			context.Probe.Verify(x => x.FindGame(RootIdentity, LoaderPath), Times.Exactly(2));
-		});
-		secondAttempt.Dispose();
-	}
-
-	[Test]
-	public async Task OneClaimPerAttempt_DoesNotAdoptReplacementGameAfterExit()
-	{
-		// Arrange
-		var context = CreateTracker();
-		var harness = new GameHarness(context.Mocker);
-		var control = harness.NextSession();
-		context.Probe.Setup(x => x.FindGame(It.IsAny<ProcessIdentity>(), LoaderPath))
-			.Returns(harness.Mock.Object);
-		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
-		var attempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-		attempt.ProcessStarted(RootIdentity);
-		await TaskAssert.WithinTimeout(control.WaitStarted.Task);
-		context.Time.Advance(TimeSpan.FromSeconds(3));
-		control.Exit.TrySetResult();
-		await TaskAssert.Eventually(() => context.Writes.Count == 1 && harness.DisposeCount == 1,
-			"the first game was not saved");
-
-		// Act
-		context.Time.Advance(TimeSpan.FromMinutes(2));
-		await Task.Yield();
-		attempt.Dispose();
-
-		// Assert
-		Assert.Multiple(() =>
-		{
-			Assert.That(context.Writes.Count, Is.EqualTo(1));
-			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, TimeSpan.FromSeconds(3) }));
-			context.Probe.Verify(x => x.FindGame(RootIdentity, LoaderPath), Times.Once);
 		});
 	}
 
@@ -568,30 +420,50 @@ public sealed class GameTimeTrackerTests
 		// Arrange
 		var logger = new RecordingLogger<GameTimeTracker>();
 		var context = CreateTracker("broken", logger);
-		var harness = new GameHarness(context.Mocker);
-		var control = harness.NextSession();
-		context.Probe.Setup(x => x.FindGame(It.IsAny<ProcessIdentity>(), LoaderPath))
-			.Returns(harness.Mock.Object);
 		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
-		using var attempt = context.Tracker.StartAttempt(LoaderPath, CancellationToken.None);
-		attempt.ProcessStarted(RootIdentity);
-		await TaskAssert.WithinTimeout(control.WaitStarted.Task);
+		var launch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var tracked = context.Tracker.Track(launch.Task);
 
 		// Act
 		context.Time.Advance(TimeSpan.FromSeconds(3));
-		control.Exit.TrySetResult();
+		launch.TrySetResult();
+		await TaskAssert.WithinTimeout(tracked);
 
 		// Assert
 		var expected = TimeSpan.FromSeconds(3);
-		await TaskAssert.Eventually(() => context.Writes.Count == 1 && recorder.Values.Count == 2,
-			"the replacement total was not saved and published");
 		Assert.Multiple(() =>
 		{
-			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { expected.Ticks.ToString(CultureInfo.InvariantCulture) }));
+			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { Ticks(expected) }));
 			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.Zero, expected }));
 			Assert.That(logger.Entries.Count(x => x.Level == LogLevel.Warning), Is.EqualTo(1));
 		});
 	}
+
+	[Test]
+	public async Task StoredTotalNearMaximum_SaturatesAndPublishesOnce()
+	{
+		// Arrange
+		var storedTicks = long.MaxValue - 1;
+		var context = CreateTracker(storedTicks.ToString(CultureInfo.InvariantCulture));
+		using var recorder = new ObservableRecorder<TimeSpan>(context.Tracker.GameTime);
+		var launch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var tracked = context.Tracker.Track(launch.Task);
+
+		// Act
+		context.Time.Advance(TimeSpan.FromMinutes(1));
+		context.Time.Advance(TimeSpan.FromSeconds(10));
+		launch.TrySetResult();
+		await TaskAssert.WithinTimeout(tracked);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(context.Writes.ToArray(), Is.EqualTo(new[] { long.MaxValue.ToString(CultureInfo.InvariantCulture) }));
+			Assert.That(recorder.Values, Is.EqualTo(new[] { TimeSpan.FromTicks(storedTicks), TimeSpan.MaxValue }));
+		});
+	}
+
+	private static string Ticks(TimeSpan value) => value.Ticks.ToString(CultureInfo.InvariantCulture);
 
 	private static TrackerContext CreateTracker(string? stored = null, ILogger<GameTimeTracker>? logger = null, Exception? readError = null)
 	{
@@ -612,66 +484,12 @@ public sealed class GameTimeTrackerTests
 		var writes = new ConcurrentQueue<string>();
 		storage.Setup(x => x.Set(GameTimeTicksKey, It.IsAny<string>()))
 			.Callback<string, string>((_, value) => writes.Enqueue(value));
-		var probe = mocker.GetMock<ISkyrimProcessProbe>();
 		var tracker = mocker.CreateInstance<GameTimeTracker>();
-		return new TrackerContext(mocker, time, storage, probe, tracker, writes);
-	}
-
-	private static async Task WaitForProbeCallsAsync(FakeTimeProvider time, Func<int> calls, int expected)
-	{
-		await TaskAssert.Eventually(() =>
-		{
-			if (calls() >= expected)
-			{
-				return true;
-			}
-
-			time.Advance(DiscoveryInterval);
-			return calls() >= expected;
-		}, $"the process probe was not called {expected} times");
+		return new TrackerContext(mocker, time, storage, tracker, writes);
 	}
 
 	private sealed record TrackerContext(AutoMocker Mocker, FakeTimeProvider Time, Mock<IGlobalKeyValueStorage> Storage,
-		Mock<ISkyrimProcessProbe> Probe, GameTimeTracker Tracker, ConcurrentQueue<string> Writes);
-
-	private sealed class GameHarness
-	{
-		private int _disposeCount;
-
-		public GameHarness(AutoMocker mocker)
-		{
-			Mock = mocker.GetMock<ISkyrimGameProcess>();
-			Mock.Setup(x => x.WaitForExitAsync(It.IsAny<CancellationToken>()))
-				.Returns((CancellationToken cancellationToken) =>
-				{
-					var session = Current ?? throw new InvalidOperationException("No game session was expected");
-					session.WaitStarted.TrySetResult();
-					return session.Exit.Task.WaitAsync(cancellationToken);
-				});
-			Mock.Setup(x => x.Dispose()).Callback(() =>
-			{
-				Interlocked.Increment(ref _disposeCount);
-				Current?.Disposed.TrySetResult();
-			});
-		}
-
-		public Mock<ISkyrimGameProcess> Mock { get; }
-
-		public GameControl? Current { get; private set; }
-
-		public int DisposeCount => Volatile.Read(ref _disposeCount);
-
-		public GameControl NextSession() => Current = new GameControl();
-	}
-
-	private sealed class GameControl
-	{
-		public TaskCompletionSource Exit { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-		public TaskCompletionSource WaitStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-		public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-	}
+		GameTimeTracker Tracker, ConcurrentQueue<string> Writes);
 
 	private sealed class RecordingLogger<T> : ILogger<T>
 	{

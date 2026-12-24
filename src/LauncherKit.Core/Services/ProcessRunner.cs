@@ -18,9 +18,9 @@ public sealed class ProcessRunner : IProcessRunner
 	}
 
 	public async Task StartProcessAndAssertSuccess(ProcessStartInfo startInfo, bool assert, CancellationToken cancellationToken,
-		Action<string?>? outputProcessor = null, Action<ProcessIdentity>? processStarted = null)
+		Action<string?>? outputProcessor = null)
 	{
-		var exitCode = await StartProcess(startInfo, cancellationToken, outputProcessor, processStarted);
+		var exitCode = await StartProcess(startInfo, cancellationToken, outputProcessor);
 		if (assert && exitCode != 0)
 		{
 			throw new InvalidOperationException($"Process {startInfo.FileName} exited with code {exitCode}");
@@ -28,7 +28,7 @@ public sealed class ProcessRunner : IProcessRunner
 	}
 
 	public async Task<int> StartProcess(ProcessStartInfo startInfo, CancellationToken cancellationToken,
-		Action<string?>? outputProcessor = null, Action<ProcessIdentity>? processStarted = null)
+		Action<string?>? outputProcessor = null)
 	{
 		_logger.LogInformation("Starting process: {ProcessName} {Arguments}", startInfo.FileName, startInfo.Arguments);
 
@@ -89,27 +89,6 @@ public sealed class ProcessRunner : IProcessRunner
 		if (!process.Start())
 		{
 			throw new InvalidOperationException("Failed to start process");
-		}
-
-		if (processStarted is not null)
-		{
-			try
-			{
-				if (WindowsProcessNative.TryGetCreationTime(process.Id, out var creationTimeUtc))
-				{
-					processStarted(new ProcessIdentity(process.Id, creationTimeUtc));
-				}
-				else
-				{
-					_logger.LogWarning("Could not read the start time of process {ProcessName}; process-start callback skipped",
-						startInfo.FileName);
-				}
-			}
-			catch (Exception e)
-			{
-				// Tracking must not fail a launch whose process is already running.
-				_logger.LogWarning(e, "Process started callback failed for {ProcessName}", startInfo.FileName);
-			}
 		}
 
 		if (!startInfo.UseShellExecute)

@@ -25,7 +25,7 @@ public sealed class AppLogsCollectorTests
 			.Callback<string, string?, CancellationToken>((_, directory, _) => directories.Add(directory))
 			.ReturnsAsync((Exception?)null);
 		mocker.GetMock<IProcessRunner>()
-			.Setup(x => x.StartProcess(It.IsAny<ProcessStartInfo>(), CancellationToken.None, null, null))
+			.Setup(x => x.StartProcess(It.IsAny<ProcessStartInfo>(), CancellationToken.None, null))
 			.ReturnsAsync(0);
 		var sut = mocker.CreateInstance<AppLogsCollector>();
 
@@ -55,7 +55,6 @@ public sealed class AppLogsCollectorTests
 			.Setup(x => x.StartProcess(
 				It.Is<ProcessStartInfo>(info => info.FileName == path && info.UseShellExecute),
 				CancellationToken.None,
-				null,
 				null))
 			.ReturnsAsync(0);
 		var sut = mocker.CreateInstance<AppLogsCollector>();

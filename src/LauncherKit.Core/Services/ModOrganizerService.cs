@@ -386,13 +386,11 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 	}
 
 	public Task StartModOrganizer(SkyrimRelativePath? programPath, string? programArguments,
-		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken,
-		Action<ProcessIdentity>? processStarted = null)
+		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken)
 	{
 		EnsureExecutableExists();
 		var absoluteProgramPath = programPath?.ToAbsolute(_skyrimDirectory);
-		return StartModOrganizerInternal(absoluteProgramPath, programArguments, environment, assertSuccess, cancellationToken,
-			processStarted);
+		return StartModOrganizerInternal(absoluteProgramPath, programArguments, environment, assertSuccess, cancellationToken);
 	}
 
 	public Task OneShotStartModOrganizer(CancellationToken cancellationToken) =>
@@ -538,8 +536,7 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 	}
 
 	private Task StartModOrganizerInternal(string? programPath, string? programArguments,
-		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken,
-		Action<ProcessIdentity>? processStarted = null)
+		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken)
 	{
 		var isAlreadyRunning = Process.GetProcessesByName(ModOrganizerAppName).Length > 0;
 		if (isAlreadyRunning)
@@ -565,8 +562,7 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 		startInfo.UseShellExecute = true;
 		startInfo.Verb = "runas";
 		startInfo.WorkingDirectory = _modOrganizerDirectory;
-		return _processRunner.StartProcessAndAssertSuccess(startInfo, assertSuccess, cancellationToken,
-			processStarted: processStarted);
+		return _processRunner.StartProcessAndAssertSuccess(startInfo, assertSuccess, cancellationToken);
 	}
 
 	/// <summary>

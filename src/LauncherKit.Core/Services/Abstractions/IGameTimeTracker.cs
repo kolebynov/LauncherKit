@@ -1,4 +1,3 @@
-using LauncherKit.Core.Models;
 using R3;
 
 namespace LauncherKit.Core.Services.Abstractions;
@@ -16,16 +15,9 @@ public interface IGameTimeTracker
 	Observable<TimeSpan> GameTime { get; }
 
 	/// <summary>
-	/// Begins tracking one Play attempt that launches <paramref name="loaderPath"/>. Dispose the attempt when the
-	/// launch attempt finishes. Cancelling <paramref name="cancellationToken"/> stops discovery while the game is
-	/// unclaimed; a game claimed before cancellation keeps being tracked until it exits or the scope is disposed.
+	/// Counts the time <paramref name="launch"/> stays pending, checkpointing every minute, until it finishes or the
+	/// tracker is disposed. An already-completed task is not timed. Await the returned task to observe the launch's
+	/// result or cancellation.
 	/// </summary>
-	IGameTimeAttempt StartAttempt(SkyrimRelativePath loaderPath, CancellationToken cancellationToken);
-}
-
-/// <summary>One Play attempt and the target of its successful process-start callback.</summary>
-public interface IGameTimeAttempt : IDisposable
-{
-	/// <summary>Reports the process the attempt actually started; only the first report is used.</summary>
-	void ProcessStarted(ProcessIdentity process);
+	Task Track(Task launch);
 }
