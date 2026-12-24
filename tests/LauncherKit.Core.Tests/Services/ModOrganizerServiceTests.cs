@@ -69,15 +69,13 @@ public sealed class ModOrganizerServiceTests
 		mocker.GetMock<IFileSystemUtils>().Setup(x => x.FileExists(expectedPath)).Returns(false);
 		var sut = mocker.CreateInstance<ModOrganizerService>();
 		var environment = withEnvironment ? new Dictionary<string, string> { ["EXAMPLE"] = "1" } : null;
-		var callbackInvoked = false;
 
 		// Act
 		// Assert
 		Assert.That(async () => await sut.StartModOrganizer(new SkyrimRelativePath("skse64_loader.exe"), null, environment,
-				false, CancellationToken.None, _ => callbackInvoked = true),
+				false, CancellationToken.None),
 			Throws.TypeOf<ModOrganizerExecutableNotFoundException>()
 				.With.Property(nameof(ModOrganizerExecutableNotFoundException.Path)).EqualTo(expectedPath));
-		Assert.That(callbackInvoked, Is.False);
 		mocker.GetMock<IProcessRunner>().VerifyNoOtherCalls();
 	}
 

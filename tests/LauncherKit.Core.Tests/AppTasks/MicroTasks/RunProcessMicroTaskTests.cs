@@ -19,7 +19,7 @@ public sealed class RunProcessMicroTaskTests
 		mocker.Use<Func<ProcessStartInfo>>(() => startInfo);
 		mocker.Use(assertSuccess);
 		mocker.GetMock<IProcessRunner>()
-			.Setup(x => x.StartProcess(startInfo, CancellationToken.None, null, null))
+			.Setup(x => x.StartProcess(startInfo, CancellationToken.None, null))
 			.ReturnsAsync(3);
 		var sut = mocker.CreateInstance<RunProcessMicroTask>(enablePrivate: true);
 		using var subject = new Subject<MicroTaskStep>();

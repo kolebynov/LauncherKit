@@ -56,7 +56,6 @@ public sealed class ServiceCollectionExtensionsTests
 			scoped.GetRequiredService<IModOrganizerService>(),
 			scoped.GetRequiredService<IFileStorageService>(),
 			scoped.GetRequiredService<ISettingsService>(),
-			scoped.GetRequiredService<ISkyrimProcessProbe>(),
 			scoped.GetRequiredService<IUpdateProvider>(),
 		};
 

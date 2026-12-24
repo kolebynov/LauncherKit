@@ -129,7 +129,6 @@ public static class ServiceCollectionExtensions
 		services.TryAddScoped<IFileStorageService, FileStorageService>();
 		services.TryAddScoped<IFomodInstallService, FomodInstallService>();
 		services.TryAddScoped<IGameTimeTracker, GameTimeTracker>();
-		services.TryAddScoped<ISkyrimProcessProbe, SkyrimProcessProbe>();
 		services.TryAddScoped<ISkyrimLocalKeyValueStorage, SkyrimLocalKeyValueStorage>();
 		services.TryAddScoped<IMicroTasksFactory, MicroTasksFactory>();
 		services.TryAddScoped<IInstallStepsMicroTasksFactory, InstallStepsMicroTasksFactory>();
@@ -168,7 +167,6 @@ public static class ServiceCollectionExtensions
 		services.TryAddEnumerable(ServiceDescriptor.Singleton<LogsCollector.Core.ILogsSource, LogsCollector.Core.ModOrganizerLogsSource>());
 		services.TryAddSingleton<LogsCollector.Core.ISystemInfoProbe, LogsCollector.Core.WindowsSystemInfoProbe>();
 		services.TryAddSingleton<IProcessRunner, ProcessRunner>();
-		services.TryAddSingleton<IWindowsProcessSnapshotSource, WindowsProcessSnapshotSource>();
 		services.TryAddSingleton<IRegistryManager, RegistryManager>();
 		services.TryAddSingleton<ISettingsFileStore, AppSettingsOverrideFileStore>();
 		services.TryAddSingleton<IOAuthTokenStore, ProtectedOAuthTokenStore>();

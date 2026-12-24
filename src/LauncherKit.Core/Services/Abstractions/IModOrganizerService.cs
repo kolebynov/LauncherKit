@@ -76,14 +76,8 @@ public interface IModOrganizerService
 	/// environment, so they are set by an elevated hidden <c>cmd.exe</c> that runs Mod Organizer: names and values must
 	/// not contain quotes, percent signs or line breaks, and names must not contain <c>=</c>.
 	/// </param>
-	/// <param name="processStarted">
-	/// Receives the identity of the process actually started by the launcher, immediately after a successful start;
-	/// it is not called when the executable is missing, Mod Organizer is already running, elevation is rejected or
-	/// starting fails.
-	/// </param>
 	Task StartModOrganizer(SkyrimRelativePath? programPath, string? programArguments,
-		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken,
-		Action<ProcessIdentity>? processStarted = null);
+		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken);
 
 	Task OneShotStartModOrganizer(CancellationToken cancellationToken);
 

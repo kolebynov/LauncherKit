@@ -29,7 +29,6 @@ public sealed class AppTaskProvider : IAppTaskProvider
 	public const string UninstallModpackTaskId = "UninstallModpack";
 
 	private const string SkseLoaderExecutableName = "skse64_loader.exe";
-	private const string WaitForCloseArgument = "-waitforclose";
 
 	private readonly AppSettings _appSettings;
 	private readonly LauncherProductOptions _product;
@@ -110,31 +109,24 @@ public sealed class AppTaskProvider : IAppTaskProvider
 			}
 		}
 
-		// Tracking never changes the launch: the attempt only observes the process the launch actually starts.
-		var loaderPath = GetTrackedLoaderPath(launch);
-		using var attempt = loaderPath is { } trackedLoader
-			? _gameTimeTracker.StartAttempt(trackedLoader, cancellationToken)
-			: null;
-		var programArguments = attempt is null ? null : WaitForCloseArgument;
-		Action<ProcessIdentity>? processStarted = attempt is null ? null : attempt.ProcessStarted;
-		await _modOrganizerService.StartModOrganizer(launch.ProgramPath, programArguments, environment, false,
-			cancellationToken, processStarted);
+		var trackLaunch = IsTrackedLaunch(launch);
+		var launchTask = _modOrganizerService.StartModOrganizer(launch.ProgramPath, null, environment, false,
+			cancellationToken);
+		await (trackLaunch ? _gameTimeTracker.Track(launchTask) : launchTask);
 	}
 
-	private SkyrimRelativePath? GetTrackedLoaderPath(GameLaunch launch)
+	private bool IsTrackedLaunch(GameLaunch launch)
 	{
 		if (_appSettings.DisableGameTimeTracking || launch.ProgramPath is not { } programPath ||
 			string.IsNullOrEmpty(_appSettings.SkyrimDirectory))
 		{
-			return null;
+			return false;
 		}
 
 		var skyrimDirectory = _appSettings.SkyrimDirectory;
 		var rootLoaderPath = new SkyrimRelativePath(SkseLoaderExecutableName);
 		return string.Equals(programPath.ToAbsolute(skyrimDirectory), rootLoaderPath.ToAbsolute(skyrimDirectory),
-			StringComparison.OrdinalIgnoreCase)
-			? programPath
-			: null;
+			StringComparison.OrdinalIgnoreCase);
 	}
 
 	public AppTask CreateUpdateLauncherTask(DownloadInfo downloadInfo, NuGetVersion version) =>
