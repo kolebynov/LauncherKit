@@ -13,8 +13,11 @@ public interface IModOrganizerService
 
 	/// <summary>
 	/// Extracts the archive into the mod's directory and activates the mod and its plugins in the selected profile,
-	/// at <paramref name="placement"/> when set (see <see cref="PlaceMod"/>). <paramref name="extractionProgress"/>
-	/// receives the extraction progress (see <see cref="ISevenZipService.ExtractArchive"/>).
+	/// at <paramref name="placement"/> when set (see <see cref="PlaceMod"/>). An installed mod (a nonempty mod
+	/// directory) is replaced after logging one warning: an ordinary archive is staged on the mods volume and swapped
+	/// in after the old directory is deleted, and a failed deletion throws <see cref="Exceptions.ModDeletionException"/>.
+	/// <paramref name="extractionProgress"/> receives the extraction progress (see
+	/// <see cref="ISevenZipService.ExtractArchive"/>).
 	/// </summary>
 	Task InstallMod(string modName, string archivePath, ModPlacement? placement, Action<double>? extractionProgress,
 		CancellationToken cancellationToken);

@@ -88,14 +88,31 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 	public async Task InstallMod(string modName, string archivePath, ModPlacement? placement,
 		Action<double>? extractionProgress, CancellationToken cancellationToken)
 	{
-		if (IsModInstalled(modName))
+		var modDirectory = ModPaths.GetModDirectory(ModsDirectory, modName);
+		var isInstalled = ModPaths.IsInstalled(ModsDirectory, modName, _fileSystemUtils);
+		_logger.LogInformation("Installing mod {ModName} from {ArchivePath}", modName, archivePath);
+		if (!isInstalled)
 		{
-			throw new ArgumentException($"Mod {modName} is already installed", nameof(modName));
+			await _sevenZipService.ExtractArchive(archivePath, modDirectory, extractionProgress, cancellationToken);
+		}
+		else
+		{
+			var stagingDirectory = Path.Combine(_modOrganizerDirectory, $".mod-staging-{Guid.NewGuid():N}");
+			_fileSystemUtils.EnsureDirectoryExists(stagingDirectory);
+			try
+			{
+				await _sevenZipService.ExtractArchive(archivePath, stagingDirectory, extractionProgress, cancellationToken);
+				cancellationToken.ThrowIfCancellationRequested();
+				_logger.LogWarning("Mod {ModName} is already installed, replacing it", modName);
+				ModPaths.DeleteModDirectory(ModsDirectory, modName, _fileSystemUtils);
+				_fileSystemUtils.MoveDirectory(stagingDirectory, modDirectory);
+			}
+			finally
+			{
+				_fileSystemUtils.SafeDeleteDirectory(stagingDirectory);
+			}
 		}
 
-		_logger.LogInformation("Installing mod {ModName} from {ArchivePath}", modName, archivePath);
-		await _sevenZipService.ExtractArchive(archivePath, Path.Combine(ModsDirectory, modName), extractionProgress,
-			cancellationToken);
 		if (placement != null)
 		{
 			await PlaceMod(modName, placement, cancellationToken);
@@ -115,14 +132,14 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 	private async Task MoveModToSeparator(string modName, string separator, CancellationToken cancellationToken)
 	{
 		var separatorName = separator + SeparatorSuffix;
-		var separatorDirectory = Path.Combine(ModsDirectory, separatorName);
+		var separatorDirectory = ModPaths.GetModDirectory(ModsDirectory, separatorName);
 		var separatorMetaIniPath = Path.Combine(separatorDirectory, "meta.ini");
-		if (!File.Exists(separatorMetaIniPath))
+		if (!_fileSystemUtils.FileExists(separatorMetaIniPath))
 		{
 			_logger.LogInformation("Creating separator {Separator}", separator);
-			Directory.CreateDirectory(separatorDirectory);
-			await File.WriteAllTextAsync(separatorMetaIniPath, $"[General]\r\nmodid=0\r\ngameName={LauncherConstants.ModOrganizerGameName}\r\n",
-				cancellationToken);
+			_fileSystemUtils.EnsureDirectoryExists(separatorDirectory);
+			await _fileSystemUtils.WriteAllText(separatorMetaIniPath,
+				$"[General]\r\nmodid=0\r\ngameName={LauncherConstants.ModOrganizerGameName}\r\n", cancellationToken);
 		}
 
 		_logger.LogInformation("Moving mod {ModName} under separator {Separator}", modName, separator);
@@ -164,11 +181,7 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 		}
 
 		_logger.LogInformation("Uninstalling mod {ModName}", modName);
-		if (_fileSystemUtils.SafeDeleteDirectory(Path.Combine(ModsDirectory, modName))
-			is FileSystemUtils.SafeDeleteResult.Error(var exc))
-		{
-			throw new ModDeletionException(modName, exc);
-		}
+		ModPaths.DeleteModDirectory(ModsDirectory, modName, _fileSystemUtils);
 
 		_logger.LogInformation("Running ModOrganizer to update modlist and plugins");
 		await OneShotStartModOrganizer(cancellationToken);
@@ -232,11 +245,7 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 		}
 	}
 
-	public bool IsModInstalled(string modName)
-	{
-		var modPath = Path.Combine(ModsDirectory, modName);
-		return Directory.Exists(modPath) && Directory.GetFileSystemEntries(modPath).Length > 0;
-	}
+	public bool IsModInstalled(string modName) => ModPaths.IsInstalled(ModsDirectory, modName, _fileSystemUtils);
 
 	public async Task<IEnumerable<ModListItem>> GetModList(CancellationToken cancellationToken)
 	{

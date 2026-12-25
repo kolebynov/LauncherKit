@@ -310,6 +310,37 @@ public sealed class FileSystemUtilsTests
 	}
 
 	[Test]
+	public async Task ReadAllText_WithCancellationToken_ReturnsContent()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var file = temp.CreateFile("content.txt", "async content");
+		var sut = CreateSut();
+
+		// Act
+		var content = await sut.ReadAllText(file, CancellationToken.None);
+
+		// Assert
+		Assert.That(content, Is.EqualTo("async content"));
+	}
+
+	[Test]
+	public void ReadAllText_CancelledToken_ThrowsOperationCanceledException()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var file = temp.CreateFile("content.txt", "content");
+		using var cancellation = new CancellationTokenSource();
+		cancellation.Cancel();
+		var sut = CreateSut();
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.ReadAllText(file, cancellation.Token),
+			Throws.InstanceOf<OperationCanceledException>());
+	}
+
+	[Test]
 	public void WriteAllText_NewFile_WritesUtf8WithoutBomOrTrailingNewline()
 	{
 		// Arrange
@@ -371,6 +402,52 @@ public sealed class FileSystemUtilsTests
 
 		// Assert
 		Assert.That(lines, Is.EqualTo(expected));
+	}
+
+	[Test]
+	public void MoveDirectory_ExistingDirectory_RenamesTreeKeepingEmptySubdirectories()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var source = temp.CreateDirectory("source");
+		temp.CreateFile(Path.Combine("source", "payload.txt"), "payload");
+		temp.CreateDirectory(Path.Combine("source", "empty"));
+		var destination = temp.Combine("destination");
+		var sut = CreateSut();
+
+		// Act
+		sut.MoveDirectory(source, destination);
+
+		// Assert
+		using (Assert.EnterMultipleScope())
+		{
+			Assert.That(sut.DirectoryExists(source), Is.False);
+			Assert.That(sut.DirectoryExists(destination), Is.True);
+			Assert.That(sut.DirectoryExists(Path.Combine(destination, "empty")), Is.True);
+			Assert.That(sut.ReadAllText(Path.Combine(destination, "payload.txt")), Is.EqualTo("payload"));
+		}
+	}
+
+	[Test]
+	public void MoveDirectory_ExistingDestination_ThrowsWithoutMerging()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var source = temp.CreateDirectory("source");
+		temp.CreateFile(Path.Combine("source", "payload.txt"), "payload");
+		var destination = temp.CreateDirectory("destination");
+		temp.CreateFile(Path.Combine("destination", "kept.txt"), "kept");
+		var sut = CreateSut();
+
+		// Act
+		// Assert
+		Assert.That(() => sut.MoveDirectory(source, destination), Throws.InstanceOf<IOException>());
+		using (Assert.EnterMultipleScope())
+		{
+			Assert.That(sut.FileExists(Path.Combine(source, "payload.txt")), Is.True);
+			Assert.That(sut.FileExists(Path.Combine(destination, "kept.txt")), Is.True);
+			Assert.That(sut.FileExists(Path.Combine(destination, "payload.txt")), Is.False);
+		}
 	}
 
 	private static FileSystemUtils CreateSut()

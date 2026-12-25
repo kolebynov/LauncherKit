@@ -1,5 +1,6 @@
 ﻿using FomodInstaller.Scripting.XmlScript;
 using Microsoft.Extensions.Logging;
+using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
 using LauncherKit.Infrastructure;
 
@@ -39,6 +40,8 @@ public sealed class FomodInstaller : IFomodInstaller
 	public async Task Install(IReadOnlyList<ConfiguredInstallStep> configuredInstallSteps, Action<double>? extractionProgress,
 		Action? extracted, CancellationToken cancellationToken)
 	{
+		var modsDirectory = Path.Combine(_modOrganizerDirectory, "mods");
+		var modDirectory = ModPaths.GetModDirectory(modsDirectory, _modName);
 		var configuredInstallStepsStr = string.Join(
 			'\n',
 			configuredInstallSteps.Select(x => $"{x.Step.Name}: {string.Join(',', x.SelectedOptions.Select(y => y.Name))}"));
@@ -55,13 +58,18 @@ public sealed class FomodInstaller : IFomodInstaller
 			cancellationToken);
 		extracted?.Invoke();
 
-		var modDirectory = Path.Combine(_modOrganizerDirectory, "mods", _modName);
 		// Deletion and move form one work item: cancelled before it starts, the existing mod directory stays intact.
 		await Task.Factory.StartNew(
 			() =>
 			{
-				_fileSystemUtils.SafeDeleteDirectory(modDirectory);
-				_fileSystemUtils.MoveContents(Directory.EnumerateDirectories(tempDirectory).Order(_pathComparer), modDirectory);
+				cancellationToken.ThrowIfCancellationRequested();
+				if (ModPaths.IsInstalled(modsDirectory, _modName, _fileSystemUtils))
+				{
+					_logger.LogWarning("Mod {ModName} is already installed, replacing it", _modName);
+				}
+
+				ModPaths.DeleteModDirectory(modsDirectory, _modName, _fileSystemUtils);
+				_fileSystemUtils.MoveContents(_fileSystemUtils.GetDirectories(tempDirectory).Order(_pathComparer), modDirectory);
 			},
 			cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 	}

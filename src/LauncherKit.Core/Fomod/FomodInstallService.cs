@@ -1,6 +1,7 @@
 ﻿using FomodInstaller.Scripting.XmlScript;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
 using LauncherKit.Infrastructure;
 
@@ -34,11 +35,13 @@ public sealed class FomodInstallService : IFomodInstallService
 
 	public async Task<IFomodInstaller> CreateInstaller(string archivePath, string modName, CancellationToken cancellationToken)
 	{
+		_ = ModPaths.GetModDirectory(Path.Combine(_modOrganizerDirectory, "mods"), modName);
 		using var tempDirectoryHandle = _tempStorageService.CreateTempDirectory();
 		var tempDirectory = tempDirectoryHandle.Path;
 		await _sevenZipService.ExtractEntriesFromArchive([ModuleConfigPath], archivePath,
 			tempDirectory, false, null, cancellationToken);
-		var moduleConfigData = await File.ReadAllTextAsync(Path.Combine(tempDirectory, "ModuleConfig.xml"), cancellationToken);
+		var moduleConfigData = await _fileSystemUtils.ReadAllText(
+			Path.Combine(tempDirectory, "ModuleConfig.xml"), cancellationToken);
 		var graphPackScript = new XmlScriptType().LoadScript(moduleConfigData, true);
 		return new FomodInstaller(_sevenZipService, _tempStorageService, _logger, _fileSystemUtils, _pathComparer, graphPackScript,
 			archivePath, _modOrganizerDirectory, modName);

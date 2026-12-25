@@ -27,8 +27,8 @@ public interface IInstallStepsMicroTasksFactory
 	/// Mods that a rollback preceding these steps kept installed although it undid the <c>installMod</c> action that
 	/// installed them, with the versions their meta.ini recorded when they were kept (names compared like the mod
 	/// directories). When the steps' <c>installMod</c> action of such a mod runs and the mod is still installed at that
-	/// version, it reuses the installed mod (recording that it ran) instead of failing because the mod is already
-	/// installed; a mod installed at another version fails as usual, and a mod no longer installed is removed from
+	/// version, it reuses the installed mod (recording that it ran); a mod installed at another version is replaced
+	/// like any other installed mod (logging a warning), and a mod no longer installed is removed from
 	/// <paramref name="keptMods"/> and installed. Read when the action runs, so the rollback may fill it after the
 	/// microtasks are created.
 	/// </param>
