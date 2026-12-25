@@ -1,14 +1,32 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 	<PropertyGroup>
+		<FeedEditorVersionPrefix>$(VersionPrefix)</FeedEditorVersionPrefix>
+		<FeedEditorVersionSuffix>$(VersionSuffix)</FeedEditorVersionSuffix>
+	</PropertyGroup>
+	<Import Project="$(LauncherProductProps)" Condition="'$(LauncherProductProps)' != ''"/>
+	<PropertyGroup>
 		<!-- Server-hosted web app: not tied to the Windows-only launcher target framework. -->
 		<TargetFramework>net11.0</TargetFramework>
+		<!-- Consumer product props also set VersionPrefix for the launcher; the editor keeps its own version. -->
+		<VersionPrefix>$(FeedEditorVersionPrefix)</VersionPrefix>
+		<VersionSuffix>$(FeedEditorVersionSuffix)</VersionSuffix>
 	</PropertyGroup>
+	<PropertyGroup Condition="'$(LauncherProductNamespace)' != ''">
+		<DefineConstants>$(DefineConstants);LAUNCHER_PRODUCT_IDENTITY</DefineConstants>
+	</PropertyGroup>
+	<ItemGroup Condition="'$(LauncherProductNamespace)' != ''">
+		<Using Include="$(LauncherProductNamespace).ProductIdentity" Alias="ProductIdentity"/>
+	</ItemGroup>
 
 	<ItemGroup>
 		<PackageReference Include="AWSSDK.S3"/>
 		<PackageReference Include="ModelContextProtocol.AspNetCore"/>
 		<PackageReference Include="MudBlazor"/>
 		<PackageReference Include="NuGet.Versioning"/>
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\LauncherKit.Infrastructure\LauncherKit.Infrastructure.csproj"/>
 	</ItemGroup>
 
 	<ItemGroup>

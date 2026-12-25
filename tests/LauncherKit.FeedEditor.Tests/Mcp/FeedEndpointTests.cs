@@ -10,11 +10,15 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using LauncherKit.Core;
 using LauncherKit.FeedEditor.Extensions;
+using LauncherKit.FeedEditor.Mcp;
 using LauncherKit.FeedEditor.Storage;
+using LauncherKit.Infrastructure;
+using LauncherKit.TestSupport;
 
 namespace LauncherKit.FeedEditor.Tests.Mcp;
 
@@ -70,7 +74,8 @@ public sealed class FeedEndpointTests
 
 		var resources = await client.ListResourcesAsync();
 
-		Assert.That(client.ServerInstructions, Does.Contain("get_feed_schema").And.Contain("dryRun: true").And.Contain("etag"));
+		Assert.That(client.ServerInstructions, Does.Contain("get_feed_schema").And.Contain("dryRun: true").And.Contain("etag")
+			.And.Not.Contain("feed:product"));
 		var topics = new Dictionary<string, string>
 		{
 			["feed:installation"] = "StepIndex",
@@ -89,7 +94,82 @@ public sealed class FeedEndpointTests
 			Assert.That(content.Uri, Is.EqualTo(resource.Uri));
 			Assert.That(content.MimeType, Is.EqualTo("text/markdown"));
 			Assert.That(content.Text, Does.StartWith("# ").And.Contain(topics[resource.Uri]));
+			Assert.That(content.Text, Does.Not.Contain("feed:product"));
 		}
+		Assert.That(async () => await client.ReadResourceAsync("feed:product"),
+			Throws.InstanceOf<McpException>().With.Message.Contains("feed:product"));
+		mocker.GetMock<IR2ClientFactory>().VerifyNoOtherCalls();
+	}
+
+	[Test]
+	public async Task Connect_ProductBuild_ExposesProductFactsAndCrossLinksWithoutAccessingStorage()
+	{
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var product = ProductTestSupport.CreateProduct(
+			skyrimDataDirectoryName: "skyrim-data-sentinel",
+			localDatabaseFileName: "local-db-sentinel.db",
+			oauthTokenEntropy: "entropy-sentinel",
+			environmentVariablePrefix: "ENVIRONMENT_SENTINEL_",
+			modOrganizerDirectoryName: "Sentinel MO Dir");
+		await using var app = await Start(mocker, product: product);
+		await using var client = await Connect(app);
+
+		var resources = await client.ListResourcesAsync();
+		var topics = new Dictionary<string, string>
+		{
+			["feed:installation"] = "StepIndex",
+			["feed:dependencies"] = "VersionRange",
+			["feed:releases"] = "SupportsUninstall",
+			["feed:content"] = "BetaVersions",
+			["feed:product"] = "Modpack version file",
+		};
+		Assert.That(resources.Select(x => x.Uri), Is.EquivalentTo(topics.Keys));
+		Assert.That(client.ServerInstructions, Does.Contain("feed:product").And.Contain("dryRun: true").And.Contain("etag"));
+		var texts = new Dictionary<string, string>(StringComparer.Ordinal);
+		foreach (var resource in resources)
+		{
+			Assert.That(resource.Name, Is.Not.Null.And.Not.Empty);
+			Assert.That(resource.Description, Is.Not.Null.And.Not.Empty);
+			Assert.That(resource.MimeType, Is.EqualTo("text/markdown"));
+			var result = await resource.ReadAsync();
+			var content = (TextResourceContents)result.Contents.Single();
+			Assert.That(content.Uri, Is.EqualTo(resource.Uri));
+			Assert.That(content.MimeType, Is.EqualTo("text/markdown"));
+			Assert.That(content.Text, Does.StartWith("# ").And.Contain(topics[resource.Uri]));
+			texts[resource.Uri] = content.Text;
+		}
+
+		var productText = texts["feed:product"];
+		Assert.That(texts["feed:installation"], Does.Contain("feed:product"));
+		Assert.That(texts["feed:releases"], Does.Contain("feed:product")
+			.And.Contain("Example MO/mods/Example/version.txt"));
+		Assert.That(texts["feed:content"], Does.Contain("feed:product"));
+		Assert.That(texts["feed:dependencies"], Is.EqualTo(new FeedGuidance().Dependencies()));
+		Assert.That(texts["feed:dependencies"], Does.Not.Contain("feed:product"));
+		Assert.Multiple(() =>
+		{
+			Assert.That(productText, Does.Contain("# Product identity and installation layout"));
+			Assert.That(productText, Does.Contain("Example Modpack"));
+			Assert.That(productText, Does.Contain("Sentinel MO Dir"));
+			Assert.That(productText, Does.Contain("`Example`"));
+			Assert.That(productText, Does.Contain("Example MO/mods/Example/version.txt"));
+			Assert.That(productText, Does.Not.Contain(@"Example MO\mods\Example\version.txt"));
+			Assert.That(productText, Does.Contain("USER MODS"));
+			Assert.That(productText, Does.Contain("1.5.97.0"));
+			Assert.That(productText, Does.Contain("plain NuGet version").And.Contain("no line break"));
+			Assert.That(productText, Does.Contain("Rollback of").And.Contain("ChangeProfile"));
+			Assert.That(productText, Does.Contain("full modpack archive"));
+			Assert.That(productText, Does.Contain("`SkyrimSE.exe`"));
+			var allText = client.ServerInstructions + string.Join('\n', texts.Values);
+			foreach (var excluded in new[]
+			         {
+				         "skyrim-data-sentinel", "local-db-sentinel.db", "entropy-sentinel", "ENVIRONMENT_SENTINEL_",
+				         "ExampleLauncher.exe", "ExampleLauncher", "HKEY_CURRENT_USER", "1.0.0",
+			         })
+			{
+				Assert.That(allText, Does.Not.Contain(excluded), excluded);
+			}
+		});
 		mocker.GetMock<IR2ClientFactory>().VerifyNoOtherCalls();
 	}
 
@@ -516,7 +596,8 @@ public sealed class FeedEndpointTests
 		Assert.That(response.Headers.Location, Is.EqualTo(new Uri("https://editor.test/")));
 	}
 
-	private static async Task<WebApplication> Start(AutoMocker mocker, string? proxy = null)
+	private static async Task<WebApplication> Start(AutoMocker mocker, string? proxy = null,
+		LauncherProductOptions? product = null)
 	{
 		var builder = WebApplication.CreateBuilder();
 		builder.WebHost.UseTestServer();
@@ -525,7 +606,7 @@ public sealed class FeedEndpointTests
 		builder.Configuration["R2:FeedKey"] = "feed.json";
 		builder.Configuration["Mcp:KnownProxies:0"] = "192.0.2.1";
 		builder.Services.AddHttpsRedirection(options => options.HttpsPort = 443);
-		builder.Services.AddFeedEditor(builder.Configuration);
+		builder.Services.AddFeedEditor(builder.Configuration, product);
 		builder.Services.AddSingleton(mocker.GetMock<IR2ClientFactory>().Object);
 		builder.Services.AddSingleton(mocker.GetMock<IObjectUploadService>().Object);
 		var app = builder.Build();

@@ -3,13 +3,18 @@ using Microsoft.AspNetCore.HttpOverrides;
 using ModelContextProtocol.AspNetCore;
 using LauncherKit.FeedEditor.Mcp;
 using LauncherKit.FeedEditor.Storage;
+using LauncherKit.Infrastructure;
 
 namespace LauncherKit.FeedEditor.Extensions;
 
 public static class ServiceCollectionExtensions
 {
-	public static IServiceCollection AddFeedEditor(this IServiceCollection services, IConfiguration configuration)
+	public static IServiceCollection AddFeedEditor(this IServiceCollection services, IConfiguration configuration,
+		LauncherProductOptions? product = null)
 	{
+		product?.Validate();
+		var productFacts = product is null ? (ProductGuidanceFacts?)null : ProductGuidanceFacts.From(product);
+		var guidance = new FeedGuidance(productFacts);
 		services.AddOptions<R2Settings>()
 			.Bind(configuration.GetSection(R2Settings.SectionName))
 			.ValidateDataAnnotations()
@@ -29,11 +34,16 @@ public static class ServiceCollectionExtensions
 				options.KnownProxies.Add(IPAddress.Parse(proxy.Value!));
 			}
 		});
-		services.AddMcpServer(options => options.ServerInstructions = FeedGuidance.Instructions)
+		var mcp = services.AddMcpServer(options => options.ServerInstructions = guidance.Instructions)
 			.WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
 			.WithRequestFilters(filters => filters.AddCallToolFilter(FeedTools.ValidateArguments))
-			.WithResources<FeedGuidance>()
 			.WithTools<FeedTools>();
+		mcp.WithResources(guidance);
+		if (productFacts is { } facts)
+		{
+			mcp.WithResources(new ProductFeedGuidance(facts));
+		}
+
 		return services;
 	}
 
