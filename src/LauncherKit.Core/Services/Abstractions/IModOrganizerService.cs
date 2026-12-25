@@ -41,6 +41,12 @@ public interface IModOrganizerService
 
 	Task<IEnumerable<ModListItem>> GetModList(CancellationToken cancellationToken);
 
+	/// <summary>
+	/// Activates or deactivates <paramref name="pluginNames"/> in the selected profile's <c>plugins.txt</c>. When
+	/// <paramref name="activate"/> is <see langword="true"/> and any listed plugin is not yet in <c>plugins.txt</c>,
+	/// runs <see cref="OneShotStartModOrganizer"/> once first and re-reads <c>plugins.txt</c>; plugins still missing
+	/// after that are logged and skipped.
+	/// </summary>
 	Task ActivatePlugins(IReadOnlyList<string> pluginNames, bool activate, CancellationToken cancellationToken);
 
 	/// <summary>

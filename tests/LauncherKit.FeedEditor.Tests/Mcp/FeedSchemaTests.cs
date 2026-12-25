@@ -215,7 +215,7 @@ public sealed class FeedSchemaTests
 	[TestCase("SelectRequiredMod", "active|installed|fails|SelectedMod|without installing")]
 	[TestCase("SelectChoices", "every installation|true|false|unique")]
 	[TestCase("ActivateMods", "installed|plugins|opposite state")]
-	[TestCase("ActivatePlugins", "existing|missing|opposite state")]
+	[TestCase("ActivatePlugins", "plugins.txt|Mod Organizer|missing|opposite state")]
 	[TestCase("RemoveFileSystemItem", "mixed literal|recursively|missing paths|FailOnFailedDelete|does not suppress invalid paths|rooted|'..'|Skyrim root|backup|modpack patches never roll back")]
 	[TestCase("ExtractArchive", "whole|overwriting|empty DestinationPath|rooted|'..'|backup|modpack patches never roll back")]
 	[TestCase("MergePlugins", "relative order|enabled states|can be added|unlisted|loadorder.txt|backup|modpack patches never roll back")]

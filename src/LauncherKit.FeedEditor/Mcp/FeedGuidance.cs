@@ -87,8 +87,10 @@ internal sealed class FeedGuidance
 			  the string `"true"` or `"false"`; option IDs must be unique across all actions and pages in the step.
 			- `ActivateMods`: set `Activate` to true or false for the named installed `Mods` in the selected profile.
 			  Enabling a mod also activates its plugins. Rollback applies the opposite state, not a snapshot.
-			- `ActivatePlugins`: set `Activate` to true or false for the named existing `Plugins` in the selected profile's
-			  `plugins.txt`; missing plugins are skipped. Rollback applies the opposite state, not a snapshot.
+			- `ActivatePlugins`: set `Activate` to true or false for the named `Plugins` in the selected profile's
+			  `plugins.txt`. When `Activate` is true and any listed plugin is not yet in `plugins.txt`, runs a one-shot
+			  Mod Organizer refresh first so newly extracted or added plugins are discovered; plugins still missing are
+			  skipped. Rollback applies the opposite state, not a snapshot.
 			- `ChangeProfile`: select an existing `ProfileName` before actions meant for that profile; {{{changeProfile}}}
 			- `MergePlugins`: download a `plugins.txt` via `DownloadInfo` and merge its relative order and enabled state
 			  (`*` means active) into the selected profile's `plugins.txt`. Missing listed plugins can be added, unlisted

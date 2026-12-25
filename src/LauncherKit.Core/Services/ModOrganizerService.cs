@@ -241,7 +241,7 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 
 		if (activate && activatePlugins)
 		{
-			await ActivatePlugins(GetModPlugins(modName).ToArray(), true, cancellationToken);
+			await ActivatePlugins(GetModPlugins(modName).ToArray(), true, refreshIfMissing: false, cancellationToken);
 		}
 	}
 
@@ -262,32 +262,58 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 			.Where(x => x != default);
 	}
 
-	public async Task ActivatePlugins(IReadOnlyList<string> pluginNames, bool activate, CancellationToken cancellationToken)
+	public Task ActivatePlugins(IReadOnlyList<string> pluginNames, bool activate, CancellationToken cancellationToken) =>
+		ActivatePlugins(pluginNames, activate, refreshIfMissing: true, cancellationToken);
+
+	private async Task ActivatePlugins(IReadOnlyList<string> pluginNames, bool activate, bool refreshIfMissing,
+		CancellationToken cancellationToken)
 	{
+		if (pluginNames.Count == 0)
+		{
+			return;
+		}
+
 		var profile = await GetSelectedProfile(cancellationToken);
+		var pluginsPath = GetPluginsPath(profile);
 
 		_logger.LogInformation("{Operation} plugins: {Plugins}", activate ? "Activating" : "Deactivating",
 			string.Join(", ", pluginNames));
-		await _fileSystemUtils.ModifyFileLines(
-			Path.Combine(_profilesDirectory, profile, "plugins.txt"),
-			lines =>
+		var lines = await _fileSystemUtils.ReadAllLines(pluginsPath, cancellationToken);
+		if (activate && refreshIfMissing && HasMissingPlugins(lines, pluginNames))
+		{
+			_logger.LogInformation(
+				"Some plugins are missing from plugins.txt, running ModOrganizer to update plugins");
+			await OneShotStartModOrganizer(cancellationToken);
+			lines = await _fileSystemUtils.ReadAllLines(pluginsPath, cancellationToken);
+		}
+
+		var activateChar = activate ? "*" : string.Empty;
+		foreach (var plugin in pluginNames)
+		{
+			var pluginIndex = lines.IndexOfAny(plugin, $"*{plugin}");
+			if (pluginIndex < 0)
 			{
-				var activateChar = activate ? "*" : string.Empty;
-				foreach (var plugin in pluginNames)
-				{
-					var pluginIndex = lines.IndexOfAny(plugin, $"*{plugin}");
-					if (pluginIndex < 0)
-					{
-						_logger.LogWarning("Plugin {Plugin} was not found in plugins.txt", plugin);
-						continue;
-					}
+				_logger.LogWarning("Plugin {Plugin} was not found in plugins.txt", plugin);
+				continue;
+			}
 
-					lines[pluginIndex] = $"{activateChar}{plugin}";
-				}
+			lines[pluginIndex] = $"{activateChar}{plugin}";
+		}
 
-				return lines;
-			},
-			cancellationToken);
+		await _fileSystemUtils.WriteAllLines(pluginsPath, lines, cancellationToken);
+	}
+
+	private static bool HasMissingPlugins(string[] lines, IReadOnlyList<string> pluginNames)
+	{
+		foreach (var plugin in pluginNames)
+		{
+			if (lines.IndexOfAny(plugin, $"*{plugin}") < 0)
+			{
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	public async Task MergePlugins(string pluginsFilePath, InstallActionBackup? backup, CancellationToken cancellationToken)

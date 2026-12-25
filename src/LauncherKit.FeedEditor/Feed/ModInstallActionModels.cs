@@ -107,13 +107,13 @@ public sealed class ActivateModsAction : ModInstallActionModel
 	public List<string> Mods { get; init; } = [];
 }
 
-[Description("Enables or disables the listed existing plugin entries in the selected profile's plugins.txt; missing plugins are skipped. Rollback applies the opposite state, not a snapshot.")]
+[Description("Enables or disables the listed plugins in the selected profile's plugins.txt. When Activate is true and any listed plugin is not yet in plugins.txt, runs a one-shot Mod Organizer refresh first; plugins still missing are skipped. Rollback applies the opposite state, not a snapshot.")]
 public sealed class ActivatePluginsAction : ModInstallActionModel
 {
-	[Description("True enables the listed existing plugin entries; false disables them. Missing plugins are skipped, and rollback applies the opposite state.")]
+	[Description("True enables the listed plugins (running a one-shot Mod Organizer refresh first if any are missing from plugins.txt); false disables existing entries. Missing plugins are skipped, and rollback applies the opposite state.")]
 	public bool Activate { get; set; } = true;
 
-	[Description("Existing plugin filenames to enable or disable in the selected profile; missing plugins are skipped.")]
+	[Description("Plugin filenames to enable or disable in the selected profile's plugins.txt; plugins still missing (or absent when disabling) are skipped.")]
 	public List<string> Plugins { get; init; } = [];
 }
 
