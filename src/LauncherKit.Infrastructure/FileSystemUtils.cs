@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using System.Text;
+using Microsoft.Extensions.Logging;
 
 namespace LauncherKit.Infrastructure;
 
@@ -143,6 +144,13 @@ public class FileSystemUtils : IFileSystemUtils
 
 	public void CopyFile(string sourcePath, string destinationPath, bool overwrite = false) =>
 		File.Copy(sourcePath, destinationPath, overwrite);
+
+	public string ReadAllText(string path) => File.ReadAllText(path);
+
+	public IEnumerable<string> ReadLines(string path, Encoding? encoding = null) =>
+		encoding is null ? File.ReadLines(path) : File.ReadLines(path, encoding);
+
+	public void WriteAllText(string path, string contents) => File.WriteAllText(path, contents);
 
 	public Task WriteAllText(string path, string contents, CancellationToken cancellationToken) =>
 		File.WriteAllTextAsync(path, contents, cancellationToken);

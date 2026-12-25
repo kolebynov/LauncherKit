@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace LauncherKit.Infrastructure;
 
 public interface IFileSystemUtils
@@ -29,6 +31,12 @@ public interface IFileSystemUtils
 	void MoveFile(string sourcePath, string destinationPath, bool overwrite = false);
 
 	void CopyFile(string sourcePath, string destinationPath, bool overwrite = false);
+
+	string ReadAllText(string path);
+
+	IEnumerable<string> ReadLines(string path, Encoding? encoding = null);
+
+	void WriteAllText(string path, string contents);
 
 	Task WriteAllText(string path, string contents, CancellationToken cancellationToken);
 

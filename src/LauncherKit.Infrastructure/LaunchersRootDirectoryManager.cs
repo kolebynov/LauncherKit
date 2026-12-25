@@ -13,7 +13,6 @@ public abstract class LaunchersRootDirectoryManager : ILaunchersRootDirectoryMan
 	public const string RootRegistryValueName = "LaunchersRoot";
 
 	private readonly bool _useCurrentDirectory;
-	private readonly IFileSystemUtils _fileSystemUtils;
 	private readonly IRegistryManager _registryManager;
 	private readonly string _registryKey;
 	private string? _directory;
@@ -27,7 +26,7 @@ public abstract class LaunchersRootDirectoryManager : ILaunchersRootDirectoryMan
 		ArgumentNullException.ThrowIfNull(product);
 		product.Validate();
 		_useCurrentDirectory = useCurrentDirectory;
-		_fileSystemUtils = fileSystemUtils;
+		FileSystemUtils = fileSystemUtils;
 		_registryManager = registryManager;
 		_registryKey = product.RegistryKey;
 	}
@@ -37,6 +36,8 @@ public abstract class LaunchersRootDirectoryManager : ILaunchersRootDirectoryMan
 	/// </exception>
 	public string Directory => _directory ??= ResolveDirectory();
 
+	protected IFileSystemUtils FileSystemUtils { get; }
+
 	public abstract string? TryGetInstalledLauncherDirectory();
 
 	/// <summary>The launchers root of a launcher running from <paramref name="currentDirectory"/>.</summary>
@@ -45,9 +46,9 @@ public abstract class LaunchersRootDirectoryManager : ILaunchersRootDirectoryMan
 	private string ResolveDirectory()
 	{
 		var directory = _useCurrentDirectory
-			? RootFromCurrentDirectory(_fileSystemUtils.GetCurrentDirectory())
+			? RootFromCurrentDirectory(FileSystemUtils.GetCurrentDirectory())
 			: ReadRootFromRegistry();
-		_fileSystemUtils.EnsureDirectoryExists(directory);
+		FileSystemUtils.EnsureDirectoryExists(directory);
 		return directory;
 	}
 
