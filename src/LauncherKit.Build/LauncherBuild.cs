@@ -156,7 +156,8 @@ public abstract class LauncherBuild : NukeBuild
 				.SetRuntime(Runtime)
 				.SetOutput(ArtifactsDirectory / $"FeedEditor-{Runtime}")
 				.SetVersionSuffix(VersionSuffix)
-				.SetSelfContained(true));
+				.SetSelfContained(true)
+				.SetProperty("LauncherProductProps", ProductPropsFile));
 		});
 
 	protected AbsolutePath GetProjectPath(string projectName) =>

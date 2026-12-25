@@ -1,12 +1,19 @@
 using MudBlazor.Services;
 using LauncherKit.FeedEditor.Components;
 using LauncherKit.FeedEditor.Extensions;
+using LauncherKit.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
 
+#if LAUNCHER_PRODUCT_IDENTITY
+LauncherProductOptions? product = ProductIdentity.CreateOptions();
+#else
+LauncherProductOptions? product = null;
+#endif
+
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices();
-builder.Services.AddFeedEditor(builder.Configuration);
+builder.Services.AddFeedEditor(builder.Configuration, product);
 
 var app = builder.Build();
 

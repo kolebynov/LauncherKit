@@ -436,7 +436,7 @@ class Build : LauncherBuild
 | `PublishInstaller` | `out/{name}_{version}.exe` (setup) and `.msi`. |
 | `PublishConsoleCollector` | NativeAOT logs collector. |
 | `PublishConsoleHelper` | `LauncherKit.ConsoleHelper`. |
-| `PublishFeedEditor` | Self-contained feed editor in `out/FeedEditor-{runtime}`. |
+| `PublishFeedEditor` | Self-contained feed editor in `out/FeedEditor-{runtime}`, built with `LauncherProductProps` from `ProductPropsFile` so its MCP guidance includes `feed:product`. |
 | `Test` | All tests, with TRX and coverage in `out/test-results`. |
 | `Clean` | Deletes `out/`. |
 
@@ -449,7 +449,7 @@ class Build : LauncherBuild
 ### 9. Feed, feed editor and analytics
 
 - **Feed.** `feedV12.json` lists launcher versions, modpacks and their patches and changelogs, install components (`ModChoice`: one of listed mods or none, with an optional per-component default; `Mod`: install/skip one mod with a required `DefaultChoice`: `Nothing`, `Install`, or `NotInstall`), prerequisites, ordered mod categories (`ModCategories`: `Id`, localized `Title`, optional inline Markdown `Description`, `IsExclusive`) and mods (`Mods`, each with a `CategoryId`, optional `OptionDescription`, `IsDiscontinued` and `RequiresNewGame`). A mod not yet updated for the installed modpack shows the `ModNotUpdated` text, which consumers can override. Text is localized with a required `DefaultLanguage`. Downloads carry SHA-256 hashes, and install steps are declarative (`installMod`, `extractArchive`, `removeFileSystemItem`, `mergePlugins`, ...); later steps can depend on what the user picked in a `selectChoices` dialog. The C# contracts are in `src/LauncherKit.Core/Feed`.
-- **Feed editor.** Edits the feed stored in a Cloudflare R2 bucket; each user signs in with their own R2 credentials. The consumer supplies its bucket as `R2:ServiceUrl` and `R2:BucketName` (`R2:FeedKey` defaults to `feedV12.json`), e.g. as `R2__ServiceUrl`/`R2__BucketName` environment variables. Run it with `dotnet run --project kit/src/LauncherKit.FeedEditor`, or in Docker: its `Dockerfile` builds from the consumer root, with a `compose.yaml` and `.dockerignore` there. The bucket needs CORS rules for direct uploads (see AGENTS.md).
+- **Feed editor.** Edits the feed stored in a Cloudflare R2 bucket; each user signs in with their own R2 credentials. The consumer supplies its bucket as `R2:ServiceUrl` and `R2:BucketName` (`R2:FeedKey` defaults to `feedV12.json`), e.g. as `R2__ServiceUrl`/`R2__BucketName` environment variables. Run it with `dotnet run --project kit/src/LauncherKit.FeedEditor`, adding `-p:LauncherProductProps=<absolute path to product props>` to compile the product's MCP `feed:product` guidance; builds without the property stay generic. `PublishFeedEditor` passes `ProductPropsFile` automatically. In Docker, its `Dockerfile` builds from the consumer root with a `compose.yaml` and `.dockerignore` there; pass the relative product props as the `LauncherProductProps` build arg (never as an environment variable), or omit it for a generic image. Rebuild after changing product identity: the allowlisted facts are compiled in. The bucket needs CORS rules for direct uploads (see AGENTS.md).
 - **Analytics.** `workers/analytics` receives the installation reports the launcher sends on every start. The consumer owns the Wrangler configuration (routes, dataset, secrets):
 
 ```powershell
