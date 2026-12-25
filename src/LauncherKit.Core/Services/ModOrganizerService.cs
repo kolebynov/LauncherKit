@@ -21,7 +21,7 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 {
 	private const string ModOrganizerAppName = "ModOrganizer";
 	private const string SeparatorSuffix = "_separator";
-	private static readonly string CmdPath =
+	internal static readonly string CmdPath =
 		Path.Combine(Environment.ExpandEnvironmentVariables("%windir%"), "System32", "cmd.exe");
 
 	private readonly string _userModsSeparator;
@@ -389,12 +389,16 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken)
 	{
 		EnsureExecutableExists();
+		EnsureModOrganizerNotRunning();
 		var absoluteProgramPath = programPath?.ToAbsolute(_skyrimDirectory);
 		return StartModOrganizerInternal(absoluteProgramPath, programArguments, environment, assertSuccess, cancellationToken);
 	}
 
-	public Task OneShotStartModOrganizer(CancellationToken cancellationToken) =>
-		StartModOrganizerInternal(CmdPath, "/c \"echo Hello\"", null, true, cancellationToken);
+	public Task OneShotStartModOrganizer(CancellationToken cancellationToken)
+	{
+		EnsureModOrganizerNotRunning();
+		return StartModOrganizerInternal(CmdPath, "/c \"echo Hello\"", null, true, cancellationToken);
+	}
 
 	public async Task<DeletedSavesInfo> DeleteOldSaves(int savesToKeep, CancellationToken cancellationToken)
 	{
@@ -535,15 +539,17 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 		}
 	}
 
-	private Task StartModOrganizerInternal(string? programPath, string? programArguments,
-		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken)
+	private static void EnsureModOrganizerNotRunning()
 	{
-		var isAlreadyRunning = Process.GetProcessesByName(ModOrganizerAppName).Length > 0;
-		if (isAlreadyRunning)
+		if (Process.GetProcessesByName(ModOrganizerAppName).Length > 0)
 		{
 			throw new ModOrganizerAlreadyRunningException();
 		}
+	}
 
+	internal Task StartModOrganizerInternal(string? programPath, string? programArguments,
+		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken)
+	{
 		var arguments = (string.IsNullOrEmpty(programPath), string.IsNullOrEmpty(programArguments)) switch
 		{
 			(false, false) => $"\"{programPath}\" {programArguments}",
@@ -551,18 +557,63 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 			_ => string.Empty,
 		};
 
-		// An elevated process gets a fresh environment rather than the launcher's, so the variables are set by an
-		// elevated cmd.exe, which runs Mod Organizer, waits for it and exits with its exit code.
-		var startInfo = environment is { Count: > 0 }
-			? new ProcessStartInfo(CmdPath, CreateCommandWithEnvironment(environment, arguments))
-			{
-				WindowStyle = ProcessWindowStyle.Hidden,
-			}
-			: new ProcessStartInfo(_moExePath, arguments);
-		startInfo.UseShellExecute = true;
-		startInfo.Verb = "runas";
-		startInfo.WorkingDirectory = _modOrganizerDirectory;
+		var startInfo = CreateStartInfo(programPath, arguments, environment);
 		return _processRunner.StartProcessAndAssertSuccess(startInfo, assertSuccess, cancellationToken);
+	}
+
+	private ProcessStartInfo CreateStartInfo(string? programPath, string arguments,
+		IReadOnlyDictionary<string, string>? environment)
+	{
+		if (environment is { Count: > 0 })
+		{
+			ValidateEnvironment(environment);
+		}
+
+		if (GameProgram.IsGame(programPath, _skyrimDirectory))
+		{
+			// An elevated process gets a fresh environment rather than the launcher's, so the variables are set by an
+			// elevated cmd.exe, which runs Mod Organizer, waits for it and exits with its exit code.
+			var elevatedStartInfo = environment is { Count: > 0 }
+				? new ProcessStartInfo(CmdPath, CreateCommandWithEnvironment(environment, arguments))
+				{
+					WindowStyle = ProcessWindowStyle.Hidden,
+				}
+				: new ProcessStartInfo(_moExePath, arguments);
+			elevatedStartInfo.UseShellExecute = true;
+			elevatedStartInfo.Verb = "runas";
+			elevatedStartInfo.WorkingDirectory = _modOrganizerDirectory;
+			return elevatedStartInfo;
+		}
+
+		var startInfo = new ProcessStartInfo(_moExePath, arguments)
+		{
+			UseShellExecute = false,
+			WorkingDirectory = _modOrganizerDirectory,
+		};
+		if (environment is { Count: > 0 })
+		{
+			foreach (var (name, value) in environment)
+			{
+				startInfo.Environment[name] = value;
+			}
+		}
+
+		return startInfo;
+	}
+
+	/// <summary>
+	/// Rejects environment variables that cannot be passed safely through the elevated <c>cmd.exe</c> wrapper; other
+	/// launches keep the same provider input restrictions.
+	/// </summary>
+	private static void ValidateEnvironment(IReadOnlyDictionary<string, string> environment)
+	{
+		foreach (var (name, value) in environment)
+		{
+			if (name.Length == 0 || name.Contains('=', StringComparison.Ordinal) || !IsCmdQuotable(name) || !IsCmdQuotable(value))
+			{
+				throw new ArgumentException($"Environment variable {name} cannot be passed to Mod Organizer", nameof(environment));
+			}
+		}
 	}
 
 	/// <summary>
@@ -577,11 +628,6 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 		command.Append(CultureInfo.InvariantCulture, $"cd /D \"{_modOrganizerDirectory}\"&& ");
 		foreach (var (name, value) in environment)
 		{
-			if (name.Length == 0 || name.Contains('=', StringComparison.Ordinal) || !IsCmdQuotable(name) || !IsCmdQuotable(value))
-			{
-				throw new ArgumentException($"Environment variable {name} cannot be passed to Mod Organizer", nameof(environment));
-			}
-
 			command.Append(CultureInfo.InvariantCulture, $"set \"{name}={value}\"&& ");
 		}
 

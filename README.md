@@ -293,7 +293,7 @@ The kit registers `INotificationService` (`LauncherKit.Desktop.Services`, single
 
 #### Game environment
 
-Programs started through `CreateRunGameTask` get the environment variables of every registered `IGameEnvironmentProvider` (`LauncherKit.Core`, `GetEnvironment(GameLaunch, CancellationToken)`, read right before the start; the kit registers none), e.g. the player's identity for the game's plugins. Mod Organizer runs elevated and an elevated process does not inherit the launcher's environment, so the variables are set by an elevated hidden `cmd.exe` that runs Mod Organizer, which passes them on: names must be unique across providers, and names and values must not contain quotes, percent signs or line breaks.
+Programs started through `CreateRunGameTask` get the environment variables of every registered `IGameEnvironmentProvider` (`LauncherKit.Core`, `GetEnvironment(GameLaunch, CancellationToken)`, read right before the start; the kit registers none), e.g. the player's identity for the game's plugins. Mod Organizer runs elevated only when the game itself starts (Skyrim's root `skse64_loader.exe`); that elevated process does not inherit the launcher's environment, so its variables are set by an elevated hidden `cmd.exe` that runs Mod Organizer, which passes them on. Other launches (opening Mod Organizer itself, tools such as BethINI and the launcher's one-shot refreshes) start Mod Organizer with the launcher's rights and pass variables through `ProcessStartInfo.Environment`. Names must be unique across providers, and names and values must not contain quotes, percent signs or line breaks.
 
 ```csharp
 services.TryAddEnumerable(ServiceDescriptor.Singleton<IGameEnvironmentProvider, PlayerTokenProvider>());
