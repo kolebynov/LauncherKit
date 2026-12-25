@@ -74,20 +74,20 @@ public interface IModOrganizerService
 		CancellationToken cancellationToken);
 
 	/// <summary>
-	/// Starts Mod Organizer, running <paramref name="programPath"/> through it when it is not
+	/// Starts Mod Organizer through shell execution, running <paramref name="programPath"/> through it when it is not
 	/// <see langword="null"/>, and waits until Mod Organizer exits. Mod Organizer starts elevated (<c>runas</c>) only
 	/// when <paramref name="programPath"/> is the Skyrim directory's root <c>skse64_loader.exe</c>, compared normalized
 	/// and case-insensitively; every other program, a <see langword="null"/> path opening Mod Organizer itself and
-	/// one-shot refreshes start it with the launcher's rights.
+	/// one-shot refreshes start it without elevation.
 	/// </summary>
 	/// <exception cref="Exceptions.ModOrganizerExecutableNotFoundException">
 	/// The Mod Organizer executable is missing; nothing is started.
 	/// </exception>
 	/// <param name="environment">
-	/// Variables Mod Organizer and the programs it starts get. The elevated game launch does not inherit the launcher's
-	/// environment, so it sets them through an elevated hidden <c>cmd.exe</c>; other launches set them directly on the
-	/// process. Names and values must not contain quotes, percent signs or line breaks, and names must not contain
-	/// <c>=</c>.
+	/// Variables Mod Organizer and the programs it starts get. Shell execution cannot pass
+	/// <c>ProcessStartInfo.Environment</c>, so a non-empty environment is set by a hidden <c>cmd.exe</c> that runs Mod
+	/// Organizer, elevated for the game launch and with the launcher's rights otherwise. Names and values must not
+	/// contain quotes, percent signs or line breaks, and names must not contain <c>=</c>.
 	/// </param>
 	Task StartModOrganizer(SkyrimRelativePath? programPath, string? programArguments,
 		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken);

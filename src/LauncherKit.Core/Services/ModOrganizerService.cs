@@ -604,41 +604,26 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 			ValidateEnvironment(environment);
 		}
 
+		// Shell execution cannot pass ProcessStartInfo.Environment, so variables are set by a hidden cmd.exe, which
+		// runs Mod Organizer, waits for it and exits with its exit code. Only the game launch is elevated.
+		var startInfo = environment is { Count: > 0 }
+			? new ProcessStartInfo(CmdPath, CreateCommandWithEnvironment(environment, arguments))
+			{
+				WindowStyle = ProcessWindowStyle.Hidden,
+			}
+			: new ProcessStartInfo(_moExePath, arguments);
+		startInfo.UseShellExecute = true;
 		if (GameProgram.IsGame(programPath, _skyrimDirectory))
 		{
-			// An elevated process gets a fresh environment rather than the launcher's, so the variables are set by an
-			// elevated cmd.exe, which runs Mod Organizer, waits for it and exits with its exit code.
-			var elevatedStartInfo = environment is { Count: > 0 }
-				? new ProcessStartInfo(CmdPath, CreateCommandWithEnvironment(environment, arguments))
-				{
-					WindowStyle = ProcessWindowStyle.Hidden,
-				}
-				: new ProcessStartInfo(_moExePath, arguments);
-			elevatedStartInfo.UseShellExecute = true;
-			elevatedStartInfo.Verb = "runas";
-			elevatedStartInfo.WorkingDirectory = _modOrganizerDirectory;
-			return elevatedStartInfo;
+			startInfo.Verb = "runas";
 		}
 
-		var startInfo = new ProcessStartInfo(_moExePath, arguments)
-		{
-			UseShellExecute = false,
-			WorkingDirectory = _modOrganizerDirectory,
-		};
-		if (environment is { Count: > 0 })
-		{
-			foreach (var (name, value) in environment)
-			{
-				startInfo.Environment[name] = value;
-			}
-		}
-
+		startInfo.WorkingDirectory = _modOrganizerDirectory;
 		return startInfo;
 	}
 
 	/// <summary>
-	/// Rejects environment variables that cannot be passed safely through the elevated <c>cmd.exe</c> wrapper; other
-	/// launches keep the same provider input restrictions.
+	/// Rejects environment variables that cannot be passed safely through the <c>cmd.exe</c> wrapper.
 	/// </summary>
 	private static void ValidateEnvironment(IReadOnlyDictionary<string, string> environment)
 	{

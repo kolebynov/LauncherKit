@@ -520,14 +520,14 @@ public sealed class ModOrganizerServiceTests
 		{
 			Assert.That(startInfo.FileName, Is.EqualTo(modOrganizerExecutable));
 			Assert.That(startInfo.Arguments, Is.EqualTo(expectedArguments));
-			Assert.That(startInfo.UseShellExecute, Is.False);
+			Assert.That(startInfo.UseShellExecute, Is.True);
 			Assert.That(startInfo.Verb, Is.Empty);
 			Assert.That(startInfo.WorkingDirectory, Is.EqualTo(modOrganizerDirectory));
 		});
 	}
 
 	[Test]
-	public async Task StartModOrganizer_NonGameProgramWithEnvironment_PassesVariablesThroughStartInfo()
+	public async Task StartModOrganizer_NonGameProgramWithEnvironment_WrapsModOrganizerInHiddenCmdWithoutElevation()
 	{
 		// Arrange
 		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
@@ -537,6 +537,8 @@ public sealed class ModOrganizerServiceTests
 		var programPath = new SkyrimRelativePath(Path.Combine("BethINI Standalone", "BethINI.exe"))
 			.ToAbsolute(skyrimDirectory);
 		var environment = new Dictionary<string, string> { ["EXAMPLE_PLAYER"] = "player-token" };
+		var expectedArguments = $"/D /V:OFF /C cd /D \"{modOrganizerDirectory}\"&& set \"EXAMPLE_PLAYER=player-token\"&& " +
+		                       $"\"{modOrganizerExecutable}\" \"{programPath}\"";
 
 		// Act
 		var startInfo = await StartModOrganizerInternalAsync(mocker, skyrimDirectory, programPath,
@@ -545,12 +547,12 @@ public sealed class ModOrganizerServiceTests
 		// Assert
 		Assert.Multiple(() =>
 		{
-			Assert.That(startInfo.FileName, Is.EqualTo(modOrganizerExecutable));
-			Assert.That(startInfo.Arguments, Is.EqualTo($"\"{programPath}\""));
-			Assert.That(startInfo.UseShellExecute, Is.False);
+			Assert.That(startInfo.FileName, Is.EqualTo(ModOrganizerService.CmdPath));
+			Assert.That(startInfo.Arguments, Is.EqualTo(expectedArguments));
+			Assert.That(startInfo.WindowStyle, Is.EqualTo(ProcessWindowStyle.Hidden));
+			Assert.That(startInfo.UseShellExecute, Is.True);
 			Assert.That(startInfo.Verb, Is.Empty);
 			Assert.That(startInfo.WorkingDirectory, Is.EqualTo(modOrganizerDirectory));
-			Assert.That(startInfo.Environment["EXAMPLE_PLAYER"], Is.EqualTo("player-token"));
 		});
 	}
 
@@ -572,7 +574,7 @@ public sealed class ModOrganizerServiceTests
 		{
 			Assert.That(startInfo.FileName, Is.EqualTo(modOrganizerExecutable));
 			Assert.That(startInfo.Arguments, Is.EqualTo($"\"{ModOrganizerService.CmdPath}\" /c \"echo Hello\""));
-			Assert.That(startInfo.UseShellExecute, Is.False);
+			Assert.That(startInfo.UseShellExecute, Is.True);
 			Assert.That(startInfo.Verb, Is.Empty);
 			Assert.That(startInfo.WorkingDirectory, Is.EqualTo(modOrganizerDirectory));
 		});
