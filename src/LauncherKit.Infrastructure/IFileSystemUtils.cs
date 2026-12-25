@@ -28,11 +28,16 @@ public interface IFileSystemUtils
 
 	void MoveContents(IEnumerable<string> sourceDirs, string destinationDir);
 
+	/// <summary>Renames the directory to <paramref name="destinationDirectory"/>, failing when the destination exists.</summary>
+	void MoveDirectory(string sourceDirectory, string destinationDirectory);
+
 	void MoveFile(string sourcePath, string destinationPath, bool overwrite = false);
 
 	void CopyFile(string sourcePath, string destinationPath, bool overwrite = false);
 
 	string ReadAllText(string path);
+
+	Task<string> ReadAllText(string path, CancellationToken cancellationToken);
 
 	IEnumerable<string> ReadLines(string path, Encoding? encoding = null);
 

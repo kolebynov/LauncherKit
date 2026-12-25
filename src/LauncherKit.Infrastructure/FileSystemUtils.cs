@@ -139,6 +139,9 @@ public class FileSystemUtils : IFileSystemUtils
 		}
 	}
 
+	public void MoveDirectory(string sourceDirectory, string destinationDirectory) =>
+		Directory.Move(sourceDirectory, destinationDirectory);
+
 	public void MoveFile(string sourcePath, string destinationPath, bool overwrite = false) =>
 		File.Move(sourcePath, destinationPath, overwrite);
 
@@ -146,6 +149,9 @@ public class FileSystemUtils : IFileSystemUtils
 		File.Copy(sourcePath, destinationPath, overwrite);
 
 	public string ReadAllText(string path) => File.ReadAllText(path);
+
+	public Task<string> ReadAllText(string path, CancellationToken cancellationToken) =>
+		File.ReadAllTextAsync(path, cancellationToken);
 
 	public IEnumerable<string> ReadLines(string path, Encoding? encoding = null) =>
 		encoding is null ? File.ReadLines(path) : File.ReadLines(path, encoding);

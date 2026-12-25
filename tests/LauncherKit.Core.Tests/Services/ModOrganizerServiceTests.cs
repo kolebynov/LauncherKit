@@ -1,5 +1,7 @@
-﻿using System.Diagnostics;
+﻿using System.Collections.Concurrent;
+using System.Diagnostics;
 using IniParser;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuGet.Versioning;
 using LauncherKit.Core.Backups;
@@ -38,22 +40,381 @@ public sealed class ModOrganizerServiceTests
 	}
 
 	[Test]
-	public void InstallMod_AlreadyInstalled_RejectsDuplicateBeforeExtraction()
+	public async Task InstallMod_ExistingMod_StagesOnModsVolumeReplacesStaleContentAndLogsOneWarning()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var logger = new RecordingLogger<ModOrganizerService>();
+		SetupWithRealModListEdits(mocker, temp.Path, logger);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var modDirectory = Path.Combine(sut.ModsDirectory, "Existing");
+		temp.CreateDirectory(Path.GetRelativePath(temp.Path, modDirectory));
+		temp.CreateFile(Path.Combine(Path.GetRelativePath(temp.Path, modDirectory), "stale.txt"), "stale");
+		var modListPath = SetupInstallProfile(temp.Path);
+		var calls = new List<string>();
+		string? stagingDirectory = null;
+		string? extractedTo = null;
+		var stagingExists = false;
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.DirectoryExists(It.IsAny<string>()))
+			.Returns((string path) => path == modDirectory || (path == stagingDirectory && stagingExists));
+		fileSystem.Setup(x => x.IsDirectoryEmpty(modDirectory)).Returns(false);
+		fileSystem.Setup(x => x.EnsureDirectoryExists(It.IsAny<string>(), It.IsAny<bool>()))
+			.Callback<string, bool>((path, _) =>
+			{
+				stagingDirectory = path;
+				stagingExists = true;
+				calls.Add("ensure staging");
+			});
+		mocker.GetMock<ISevenZipService>()
+			.Setup(x => x.ExtractArchive("archive.7z", It.IsAny<string>(), null, CancellationToken.None))
+			.Callback<string, string, Action<double>?, CancellationToken>((_, destination, _, _) =>
+			{
+				extractedTo = destination;
+				calls.Add("extract");
+			})
+			.Returns(Task.CompletedTask);
+		var deleted = new List<string>();
+		fileSystem.Setup(x => x.SafeDeleteDirectory(It.IsAny<string>()))
+			.Returns((string path) =>
+			{
+				calls.Add("delete");
+				if (path == modDirectory)
+				{
+					deleted.Add(path);
+					return FileSystemUtils.SafeDeleteResult.Success.Instance;
+				}
+
+				if (!stagingExists)
+				{
+					return FileSystemUtils.SafeDeleteResult.NotExist.Instance;
+				}
+
+				deleted.Add(path);
+				stagingExists = false;
+				return FileSystemUtils.SafeDeleteResult.Success.Instance;
+			});
+		fileSystem.Setup(x => x.MoveDirectory(It.IsAny<string>(), modDirectory))
+			.Callback<string, string>((_, _) =>
+			{
+				stagingExists = false;
+				calls.Add("move");
+			});
+		mocker.GetMock<IProcessRunner>()
+			.Setup(x => x.StartProcessAndAssertSuccess(It.IsAny<ProcessStartInfo>(), true, CancellationToken.None, null))
+			.Returns(Task.CompletedTask);
+
+		// Act
+		await sut.InstallMod("Existing", "archive.7z", null, null, CancellationToken.None);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(stagingDirectory, Is.Not.Null.And.Not.EqualTo(modDirectory));
+			Assert.That(extractedTo, Is.EqualTo(stagingDirectory));
+			Assert.That(Path.GetPathRoot(extractedTo), Is.EqualTo(Path.GetPathRoot(sut.ModsDirectory)));
+			Assert.That(Path.GetRelativePath(sut.ModsDirectory, extractedTo!), Does.StartWith(".."));
+			Assert.That(calls, Is.EqualTo(new[] { "ensure staging", "extract", "delete", "move", "delete" }));
+			Assert.That(deleted, Is.EqualTo(new[] { modDirectory }));
+			Assert.That(stagingExists, Is.False);
+			Assert.That(File.ReadAllLines(modListPath), Has.Some.EqualTo("+Existing"));
+			var warnings = logger.Entries.Where(x => x.Level == LogLevel.Warning).ToArray();
+			Assert.That(warnings, Has.Length.EqualTo(1));
+			Assert.That(warnings[0].Message, Does.Contain("Existing"));
+		});
+		fileSystem.Verify(x => x.MoveDirectory(stagingDirectory!, modDirectory), Times.Once);
+		mocker.GetMock<ISevenZipService>().VerifyAll();
+	}
+
+	[Test]
+	public async Task InstallMod_NewMod_ExtractsDirectlyIntoModDirectoryWithoutWarning()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var logger = new RecordingLogger<ModOrganizerService>();
+		SetupWithRealModListEdits(mocker, temp.Path, logger);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var modDirectory = Path.Combine(sut.ModsDirectory, "Fresh");
+		SetupInstallProfile(temp.Path);
+		var extracted = false;
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.DirectoryExists(modDirectory)).Returns(() => extracted);
+		fileSystem.Setup(x => x.IsDirectoryEmpty(modDirectory)).Returns(false);
+		mocker.GetMock<ISevenZipService>()
+			.Setup(x => x.ExtractArchive("archive.7z", modDirectory, null, CancellationToken.None))
+			.Callback(() =>
+			{
+				extracted = true;
+				temp.CreateFile(Path.Combine(Path.GetRelativePath(temp.Path, modDirectory), "payload.txt"), "payload");
+			})
+			.Returns(Task.CompletedTask);
+		mocker.GetMock<IProcessRunner>()
+			.Setup(x => x.StartProcessAndAssertSuccess(It.IsAny<ProcessStartInfo>(), true, CancellationToken.None, null))
+			.Returns(Task.CompletedTask);
+
+		// Act
+		await sut.InstallMod("Fresh", "archive.7z", null, null, CancellationToken.None);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(extracted, Is.True);
+			Assert.That(sut.InstalledMods.Select(x => x.Name), Does.Contain("Fresh"));
+			Assert.That(logger.Entries.Where(x => x.Level == LogLevel.Warning), Is.Empty);
+		});
+		fileSystem.Verify(x => x.MoveDirectory(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+		fileSystem.Verify(x => x.SafeDeleteDirectory(It.IsAny<string>()), Times.Never);
+	}
+
+	[Test]
+	public async Task InstallMod_ExistingModExtractionFails_KeepsPreviousModAndRemovesStaging()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var logger = new RecordingLogger<ModOrganizerService>();
+		SetupForInstall(mocker, temp.Path, logger);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var modDirectory = Path.Combine(sut.ModsDirectory, "Existing");
+		temp.CreateDirectory(Path.GetRelativePath(temp.Path, modDirectory));
+		temp.CreateFile(Path.Combine(Path.GetRelativePath(temp.Path, modDirectory), "stale.txt"), "stale");
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		var stagingExists = false;
+		string? stagingDirectory = null;
+		var extractedTo = default(string);
+		fileSystem.Setup(x => x.DirectoryExists(It.IsAny<string>()))
+			.Returns((string path) => path == modDirectory || (path == stagingDirectory && stagingExists));
+		fileSystem.Setup(x => x.IsDirectoryEmpty(modDirectory)).Returns(false);
+		fileSystem.Setup(x => x.EnsureDirectoryExists(It.IsAny<string>(), It.IsAny<bool>()))
+			.Callback<string, bool>((path, _) =>
+			{
+				stagingDirectory = path;
+				stagingExists = true;
+			});
+		mocker.GetMock<ISevenZipService>()
+			.Setup(x => x.ExtractArchive("archive.7z", It.IsAny<string>(), null, CancellationToken.None))
+			.Callback<string, string, Action<double>?, CancellationToken>((_, destination, _, _) =>
+			{
+				extractedTo = destination;
+				throw new IOException("extract failed");
+			})
+			.Returns(Task.CompletedTask);
+		var deleted = new List<string>();
+		fileSystem.Setup(x => x.SafeDeleteDirectory(It.IsAny<string>()))
+			.Callback<string>(path =>
+			{
+				deleted.Add(path);
+				stagingExists = false;
+			})
+			.Returns(FileSystemUtils.SafeDeleteResult.Success.Instance);
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.InstallMod("Existing", "archive.7z", null, null, CancellationToken.None),
+			Throws.TypeOf<IOException>());
+		Assert.Multiple(() =>
+		{
+			Assert.That(stagingDirectory, Is.Not.Null.And.Not.EqualTo(modDirectory));
+			Assert.That(extractedTo, Is.EqualTo(stagingDirectory));
+			Assert.That(stagingExists, Is.False);
+			Assert.That(deleted, Is.EqualTo(new[] { stagingDirectory! }));
+			Assert.That(logger.Entries.Where(x => x.Level == LogLevel.Warning), Is.Empty);
+		});
+		fileSystem.Verify(x => x.SafeDeleteDirectory(modDirectory), Times.Never);
+		fileSystem.Verify(x => x.MoveDirectory(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+	}
+
+	[Test]
+	public void InstallMod_ExistingModCancelledAfterExtraction_KeepsPreviousModWithoutReplacing()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var logger = new RecordingLogger<ModOrganizerService>();
+		SetupForInstall(mocker, temp.Path, logger);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var modDirectory = Path.Combine(sut.ModsDirectory, "Existing");
+		using var cancellation = new CancellationTokenSource();
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		var stagingExists = false;
+		string? stagingDirectory = null;
+		var extractedTo = default(string);
+		fileSystem.Setup(x => x.DirectoryExists(It.IsAny<string>()))
+			.Returns((string path) => path == modDirectory || (path == stagingDirectory && stagingExists));
+		fileSystem.Setup(x => x.IsDirectoryEmpty(modDirectory)).Returns(false);
+		fileSystem.Setup(x => x.EnsureDirectoryExists(It.IsAny<string>(), It.IsAny<bool>()))
+			.Callback<string, bool>((path, _) =>
+			{
+				stagingDirectory = path;
+				stagingExists = true;
+			});
+		mocker.GetMock<ISevenZipService>()
+			.Setup(x => x.ExtractArchive("archive.7z", It.IsAny<string>(), null, cancellation.Token))
+			.Callback<string, string, Action<double>?, CancellationToken>((_, destination, _, _) =>
+			{
+				extractedTo = destination;
+				stagingExists = true;
+				cancellation.Cancel();
+			})
+			.Returns(Task.CompletedTask);
+		var deleted = new List<string>();
+		fileSystem.Setup(x => x.SafeDeleteDirectory(It.IsAny<string>()))
+			.Callback<string>(path =>
+			{
+				deleted.Add(path);
+				stagingExists = false;
+			})
+			.Returns(FileSystemUtils.SafeDeleteResult.Success.Instance);
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.InstallMod("Existing", "archive.7z", null, null, cancellation.Token),
+			Throws.InstanceOf<OperationCanceledException>());
+		Assert.Multiple(() =>
+		{
+			Assert.That(stagingDirectory, Is.Not.Null.And.Not.EqualTo(modDirectory));
+			Assert.That(extractedTo, Is.EqualTo(stagingDirectory));
+			Assert.That(stagingExists, Is.False);
+			Assert.That(deleted, Is.EqualTo(new[] { stagingDirectory! }));
+			Assert.That(logger.Entries.Where(x => x.Level == LogLevel.Warning), Is.Empty);
+		});
+		fileSystem.Verify(x => x.SafeDeleteDirectory(modDirectory), Times.Never);
+		fileSystem.Verify(x => x.MoveDirectory(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+	}
+
+	[Test]
+	public async Task InstallMod_DeletingExistingModFails_ThrowsModDeletionExceptionWithoutMergingStagedFiles()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var logger = new RecordingLogger<ModOrganizerService>();
+		SetupForInstall(mocker, temp.Path, logger);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var modDirectory = Path.Combine(sut.ModsDirectory, "Existing");
+		temp.CreateDirectory(Path.GetRelativePath(temp.Path, modDirectory));
+		temp.CreateFile(Path.Combine(Path.GetRelativePath(temp.Path, modDirectory), "stale.txt"), "stale");
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		var stagingExists = false;
+		string? stagingDirectory = null;
+		var extractedTo = default(string);
+		fileSystem.Setup(x => x.DirectoryExists(It.IsAny<string>()))
+			.Returns((string path) => path == modDirectory || (path == stagingDirectory && stagingExists));
+		fileSystem.Setup(x => x.IsDirectoryEmpty(modDirectory)).Returns(false);
+		fileSystem.Setup(x => x.EnsureDirectoryExists(It.IsAny<string>(), It.IsAny<bool>()))
+			.Callback<string, bool>((path, _) =>
+			{
+				stagingDirectory = path;
+				stagingExists = true;
+			});
+		mocker.GetMock<ISevenZipService>()
+			.Setup(x => x.ExtractArchive("archive.7z", It.IsAny<string>(), null, CancellationToken.None))
+			.Callback<string, string, Action<double>?, CancellationToken>((_, destination, _, _) =>
+			{
+				extractedTo = destination;
+				stagingExists = true;
+			})
+			.Returns(Task.CompletedTask);
+		var deletionError = new IOException("locked");
+		var deleted = new List<string>();
+		fileSystem.Setup(x => x.SafeDeleteDirectory(It.IsAny<string>()))
+			.Returns((string path) =>
+			{
+				deleted.Add(path);
+				if (path == modDirectory)
+				{
+					return new FileSystemUtils.SafeDeleteResult.Error(deletionError);
+				}
+
+				stagingExists = false;
+				return FileSystemUtils.SafeDeleteResult.Success.Instance;
+			});
+
+		// Act
+		var exception = await Assert.ThrowsAsync<ModDeletionException>(
+			() => sut.InstallMod("Existing", "archive.7z", null, null, CancellationToken.None));
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(exception.ModName, Is.EqualTo("Existing"));
+			Assert.That(exception.InnerException, Is.SameAs(deletionError));
+			Assert.That(stagingDirectory, Is.Not.Null.And.Not.EqualTo(modDirectory));
+			Assert.That(extractedTo, Is.EqualTo(stagingDirectory));
+			Assert.That(stagingExists, Is.False);
+			Assert.That(deleted, Is.EqualTo(new[] { modDirectory, stagingDirectory! }));
+			Assert.That(logger.Entries.Count(x => x.Level == LogLevel.Warning), Is.EqualTo(1));
+		});
+		fileSystem.Verify(x => x.MoveDirectory(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+	}
+
+	[Test]
+	public async Task UninstallMod_DeletionFails_ThrowsModDeletionExceptionWithoutStartingModOrganizer()
 	{
 		// Arrange
 		using var temp = new TempDirectory();
 		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
 		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = temp.Path });
-		mocker.Use<Microsoft.Extensions.Logging.ILogger<ModOrganizerService>>(NullLogger<ModOrganizerService>.Instance);
+		mocker.Use<ILogger<ModOrganizerService>>(NullLogger<ModOrganizerService>.Instance);
 		mocker.Use(new FileIniDataParser());
 		var sut = mocker.CreateInstance<ModOrganizerService>();
-		var modDirectory = Directory.CreateDirectory(Path.Combine(sut.ModsDirectory, "Existing"));
-		File.WriteAllText(Path.Combine(modDirectory.FullName, "Existing.esp"), string.Empty);
+		var modDirectory = Path.Combine(sut.ModsDirectory, "Mod");
+		temp.CreateDirectory(Path.GetRelativePath(temp.Path, modDirectory));
+		temp.CreateFile(Path.Combine(Path.GetRelativePath(temp.Path, modDirectory), "file.txt"), "content");
+		var deletionError = new IOException("locked");
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.DirectoryExists(modDirectory)).Returns(true);
+		fileSystem.Setup(x => x.IsDirectoryEmpty(modDirectory)).Returns(false);
+		fileSystem.Setup(x => x.SafeDeleteDirectory(modDirectory))
+			.Returns(new FileSystemUtils.SafeDeleteResult.Error(deletionError));
+
+		// Act
+		var exception = await Assert.ThrowsAsync<ModDeletionException>(
+			() => sut.UninstallMod("Mod", CancellationToken.None));
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(exception.ModName, Is.EqualTo("Mod"));
+			Assert.That(exception.InnerException, Is.SameAs(deletionError));
+		});
+		fileSystem.Verify(x => x.SafeDeleteDirectory(modDirectory), Times.Once);
+		mocker.GetMock<IProcessRunner>().VerifyNoOtherCalls();
+	}
+
+	[TestCase("../Outside")]
+	[TestCase("nested/Mod")]
+	[TestCase("..")]
+	[TestCase("")]
+	[TestCase("Library.")]
+	[TestCase("Library ")]
+	[TestCase("Library. ")]
+	public void ModPathOperations_UnsafeModName_RejectBeforeFilesystemChanges(string modName)
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = temp.Path });
+		mocker.Use<ILogger<ModOrganizerService>>(NullLogger<ModOrganizerService>.Instance);
+		mocker.Use(new FileIniDataParser());
+		var sut = mocker.CreateInstance<ModOrganizerService>();
 
 		// Act
 		// Assert
-		Assert.That(async () => await sut.InstallMod("Existing", "archive.7z", null, null, CancellationToken.None),
-			Throws.ArgumentException.With.Property("ParamName").EqualTo("modName"));
+		Assert.Multiple(() =>
+		{
+			Assert.That(() => sut.IsModInstalled(modName),
+				Throws.ArgumentException.With.Property("ParamName").EqualTo("modName"));
+			Assert.That(async () => await sut.InstallMod(modName, "archive.7z", null, null, CancellationToken.None),
+				Throws.ArgumentException.With.Property("ParamName").EqualTo("modName"));
+			Assert.That(async () => await sut.UninstallMod(modName, CancellationToken.None),
+				Throws.ArgumentException.With.Property("ParamName").EqualTo("modName"));
+		});
+		mocker.GetMock<ISevenZipService>().VerifyNoOtherCalls();
+		mocker.GetMock<IFileSystemUtils>().VerifyNoOtherCalls();
+		mocker.GetMock<IProcessRunner>().VerifyNoOtherCalls();
 	}
 
 	[TestCase(false)]
@@ -269,6 +630,7 @@ public sealed class ModOrganizerServiceTests
 		using var temp = new TempDirectory();
 		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
 		SetupWithRealModListEdits(mocker, temp.Path);
+		SetupSeparatorDirectoryCreation(mocker, temp);
 		var sut = mocker.CreateInstance<ModOrganizerService>();
 		var modListPath = CreateModList(temp.Path, "# header", "+Other", "-First_separator");
 
@@ -280,7 +642,10 @@ public sealed class ModOrganizerServiceTests
 		{
 			Assert.That(File.ReadAllLines(modListPath),
 				Is.EqualTo(new[] { "# header", "-Mod", "-New_separator", "+Other", "-First_separator" }));
-			Assert.That(File.Exists(Path.Combine(sut.ModsDirectory, "New_separator", "meta.ini")), Is.True);
+			mocker.GetMock<IFileSystemUtils>().Verify(
+				x => x.WriteAllText(Path.Combine(sut.ModsDirectory, "New_separator", "meta.ini"),
+					It.Is<string>(content => content.Contains("gameName=", StringComparison.Ordinal)), CancellationToken.None),
+				Times.Once);
 			Assert.That(sut.InstalledMods, Is.Empty);
 		}
 	}
@@ -292,6 +657,7 @@ public sealed class ModOrganizerServiceTests
 		using var temp = new TempDirectory();
 		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
 		SetupWithRealModListEdits(mocker, temp.Path);
+		SetupSeparatorDirectoryCreation(mocker, temp);
 		var sut = mocker.CreateInstance<ModOrganizerService>();
 		var modListPath = CreateModList(temp.Path,
 			"# header", "+User Mod", "-USER MODS_separator", "+Interface", "-ИНТЕРФЕЙС_separator");
@@ -341,6 +707,26 @@ public sealed class ModOrganizerServiceTests
 
 		// Assert
 		Assert.That(File.ReadAllLines(modListPath), Is.EqualTo(new[] { "# header", "+Mod", "+Other" }));
+	}
+
+	[Test]
+	public void PlaceMod_UnderSeparatorOutsideMods_RejectsBeforeCreatingDirectory()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		SetupWithRealModListEdits(mocker, temp.Path);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var modListPath = CreateModList(temp.Path, "# header");
+		var escapedDirectory = Path.GetFullPath(Path.Combine(sut.ModsDirectory, "../Outside_separator"));
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.PlaceMod("Mod", new ModPlacement.UnderSeparator("../Outside"),
+				CancellationToken.None),
+			Throws.ArgumentException);
+		Assert.That(Directory.Exists(escapedDirectory), Is.False);
+		Assert.That(File.ReadAllLines(modListPath), Is.EqualTo(new[] { "# header" }));
 	}
 
 	[Test]
@@ -457,6 +843,9 @@ public sealed class ModOrganizerServiceTests
 		mocker.Use(new FileIniDataParser());
 		var sut = mocker.CreateInstance<ModOrganizerService>();
 		var modDirectory = Directory.CreateDirectory(Path.Combine(sut.ModsDirectory, "Mod"));
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.DirectoryExists(modDirectory.FullName)).Returns(true);
+		fileSystem.Setup(x => x.IsDirectoryEmpty(modDirectory.FullName)).Returns(false);
 		await File.WriteAllTextAsync(Path.Combine(modDirectory.FullName, "meta.ini"),
 			"[General]\ncomments=User note\nversion=1.0.0\n");
 
@@ -483,6 +872,9 @@ public sealed class ModOrganizerServiceTests
 		mocker.Use(new FileIniDataParser());
 		var sut = mocker.CreateInstance<ModOrganizerService>();
 		var modDirectory = Directory.CreateDirectory(Path.Combine(sut.ModsDirectory, "Mod"));
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.DirectoryExists(modDirectory.FullName)).Returns(true);
+		fileSystem.Setup(x => x.IsDirectoryEmpty(modDirectory.FullName)).Returns(false);
 		await File.WriteAllTextAsync(Path.Combine(modDirectory.FullName, "meta.ini"), "[General]\ncomments=\n");
 
 		// Act
@@ -506,6 +898,9 @@ public sealed class ModOrganizerServiceTests
 		mocker.Use(parser);
 		var sut = mocker.CreateInstance<ModOrganizerService>();
 		var modDirectory = Directory.CreateDirectory(Path.Combine(sut.ModsDirectory, "Mod"));
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.DirectoryExists(modDirectory.FullName)).Returns(true);
+		fileSystem.Setup(x => x.IsDirectoryEmpty(modDirectory.FullName)).Returns(false);
 		var metaIniPath = Path.Combine(modDirectory.FullName, "meta.ini");
 		await File.WriteAllTextAsync(metaIniPath, "[General]\ninstallationFile=C:/Downloads/old.7z\nversion=1.0.0\n");
 
@@ -707,6 +1102,17 @@ public sealed class ModOrganizerServiceTests
 			Throws.TypeOf<ProfileNotFoundException>().With.Property(nameof(ProfileNotFoundException.Profile)).EqualTo(selected));
 	}
 
+	private static void SetupSeparatorDirectoryCreation(AutoMocker mocker, TempDirectory temp)
+	{
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.EnsureDirectoryExists(It.IsAny<string>(), It.IsAny<bool>()))
+			.Callback<string, bool>((path, _) => temp.CreateDirectory(Path.GetRelativePath(temp.Path, path)));
+		fileSystem.Setup(x => x.WriteAllText(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+			.Callback<string, string, CancellationToken>((path, contents, _) =>
+				temp.CreateFile(Path.GetRelativePath(temp.Path, path), contents))
+			.Returns(Task.CompletedTask);
+	}
+
 	private static ModOrganizerService CreateStartSut(AutoMocker mocker, string skyrimDirectory)
 	{
 		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = skyrimDirectory });
@@ -729,11 +1135,26 @@ public sealed class ModOrganizerServiceTests
 		return captured!;
 	}
 
-	private static void SetupWithRealModListEdits(AutoMocker mocker, string skyrimDirectory)
+	private static void SetupForInstall(AutoMocker mocker, string skyrimDirectory, ILogger<ModOrganizerService> logger)
 	{
 		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = skyrimDirectory });
-		mocker.Use<Microsoft.Extensions.Logging.ILogger<ModOrganizerService>>(NullLogger<ModOrganizerService>.Instance);
+		mocker.Use<ILogger<ModOrganizerService>>(logger);
 		mocker.Use(new FileIniDataParser());
+	}
+
+	private static string SetupInstallProfile(string skyrimDirectory)
+	{
+		var profileDirectory = Path.GetDirectoryName(CreateProfile(skyrimDirectory, "Profile", "LocalSaves=true"))!;
+		var modListPath = Path.Combine(profileDirectory, "modlist.txt");
+		File.WriteAllLines(modListPath, ["# header"]);
+		File.WriteAllText(Path.Combine(profileDirectory, "plugins.txt"), string.Empty);
+		return modListPath;
+	}
+
+	private static void SetupWithRealModListEdits(AutoMocker mocker, string skyrimDirectory,
+		ILogger<ModOrganizerService>? logger = null)
+	{
+		SetupForInstall(mocker, skyrimDirectory, logger ?? NullLogger<ModOrganizerService>.Instance);
 		mocker.GetMock<IFileSystemUtils>()
 			.Setup(x => x.ModifyFileLines(It.IsAny<string>(), It.IsAny<Func<string[], IEnumerable<string>>>(),
 				It.IsAny<CancellationToken>()))
@@ -802,5 +1223,20 @@ public sealed class ModOrganizerServiceTests
 		var coSavePath = Path.Combine(savesDirectory, $"{name}.skse");
 		File.WriteAllBytes(coSavePath, new byte[size]);
 		File.SetLastWriteTimeUtc(coSavePath, lastWriteTimeUtc);
+	}
+
+	private sealed class RecordingLogger<T> : ILogger<T>
+	{
+		public ConcurrentQueue<LogEntry> Entries { get; } = new();
+
+		public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+		public bool IsEnabled(LogLevel logLevel) => true;
+
+		public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+			Func<TState, Exception?, string> formatter) =>
+			Entries.Enqueue(new LogEntry(logLevel, formatter(state, exception), exception));
+
+		public sealed record LogEntry(LogLevel Level, string Message, Exception? Exception);
 	}
 }
