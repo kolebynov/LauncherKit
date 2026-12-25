@@ -28,8 +28,6 @@ public sealed class AppTaskProvider : IAppTaskProvider
 	public const string InstallModpackComponentTaskIdPrefix = "InstallModpackComponent_";
 	public const string UninstallModpackTaskId = "UninstallModpack";
 
-	private const string SkseLoaderExecutableName = "skse64_loader.exe";
-
 	private readonly AppSettings _appSettings;
 	private readonly LauncherProductOptions _product;
 	private readonly IApplicationLifetime _applicationLifetime;
@@ -124,9 +122,7 @@ public sealed class AppTaskProvider : IAppTaskProvider
 		}
 
 		var skyrimDirectory = _appSettings.SkyrimDirectory;
-		var rootLoaderPath = new SkyrimRelativePath(SkseLoaderExecutableName);
-		return string.Equals(programPath.ToAbsolute(skyrimDirectory), rootLoaderPath.ToAbsolute(skyrimDirectory),
-			StringComparison.OrdinalIgnoreCase);
+		return GameProgram.IsGame(programPath.ToAbsolute(skyrimDirectory), skyrimDirectory);
 	}
 
 	public AppTask CreateUpdateLauncherTask(DownloadInfo downloadInfo, NuGetVersion version) =>

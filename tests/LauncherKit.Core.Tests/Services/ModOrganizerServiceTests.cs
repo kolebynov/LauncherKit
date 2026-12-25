@@ -1,4 +1,5 @@
-﻿using IniParser;
+﻿using System.Diagnostics;
+using IniParser;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuGet.Versioning;
 using LauncherKit.Core.Backups;
@@ -76,6 +77,166 @@ public sealed class ModOrganizerServiceTests
 				false, CancellationToken.None),
 			Throws.TypeOf<ModOrganizerExecutableNotFoundException>()
 				.With.Property(nameof(ModOrganizerExecutableNotFoundException.Path)).EqualTo(expectedPath));
+		mocker.GetMock<IProcessRunner>().VerifyNoOtherCalls();
+	}
+
+	[TestCase("skse64_loader.exe")]
+	[TestCase("SKSE64_LOADER.EXE")]
+	public async Task StartModOrganizer_RootLoader_StartsModOrganizerElevatedWithoutEnvironmentWrapper(string loaderName)
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var skyrimDirectory = Path.Combine(Path.GetTempPath(), "Skyrim");
+		var modOrganizerDirectory = Path.Combine(skyrimDirectory, "Example MO");
+		var modOrganizerExecutable = Path.Combine(modOrganizerDirectory, "ModOrganizer.exe");
+		var programPath = new SkyrimRelativePath(loaderName).ToAbsolute(skyrimDirectory);
+
+		// Act
+		var startInfo = await StartModOrganizerInternalAsync(mocker, skyrimDirectory, programPath);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(startInfo.FileName, Is.EqualTo(modOrganizerExecutable));
+			Assert.That(startInfo.Arguments, Is.EqualTo($"\"{programPath}\""));
+			Assert.That(startInfo.UseShellExecute, Is.True);
+			Assert.That(startInfo.Verb, Is.EqualTo("runas"));
+			Assert.That(startInfo.WorkingDirectory, Is.EqualTo(modOrganizerDirectory));
+		});
+	}
+
+	[Test]
+	public async Task StartModOrganizer_RootLoaderWithEnvironment_WrapsModOrganizerInElevatedHiddenCmd()
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var skyrimDirectory = Path.Combine(Path.GetTempPath(), "Skyrim");
+		var modOrganizerDirectory = Path.Combine(skyrimDirectory, "Example MO");
+		var modOrganizerExecutable = Path.Combine(modOrganizerDirectory, "ModOrganizer.exe");
+		var programPath = new SkyrimRelativePath("skse64_loader.exe").ToAbsolute(skyrimDirectory);
+		var environment = new Dictionary<string, string>
+		{
+			["EXAMPLE_PLAYER"] = "player-token",
+			["EXAMPLE_LOCALE"] = "ru",
+		};
+		var expectedArguments = $"/D /V:OFF /C cd /D \"{modOrganizerDirectory}\"&& set \"EXAMPLE_PLAYER=player-token\"&& " +
+		                       $"set \"EXAMPLE_LOCALE=ru\"&& \"{modOrganizerExecutable}\" \"{programPath}\"";
+
+		// Act
+		var startInfo = await StartModOrganizerInternalAsync(mocker, skyrimDirectory, programPath,
+			environment: environment);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(startInfo.FileName, Is.EqualTo(ModOrganizerService.CmdPath));
+			Assert.That(startInfo.Arguments, Is.EqualTo(expectedArguments));
+			Assert.That(startInfo.WindowStyle, Is.EqualTo(ProcessWindowStyle.Hidden));
+			Assert.That(startInfo.UseShellExecute, Is.True);
+			Assert.That(startInfo.Verb, Is.EqualTo("runas"));
+			Assert.That(startInfo.WorkingDirectory, Is.EqualTo(modOrganizerDirectory));
+		});
+	}
+
+	[TestCase(null)]
+	[TestCase("nested/skse64_loader.exe")]
+	[TestCase("BethINI Standalone/BethINI.exe")]
+	public async Task StartModOrganizer_NonGameProgram_StartsModOrganizerDirectlyWithoutElevation(string? relativePath)
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var skyrimDirectory = Path.Combine(Path.GetTempPath(), "Skyrim");
+		var modOrganizerDirectory = Path.Combine(skyrimDirectory, "Example MO");
+		var modOrganizerExecutable = Path.Combine(modOrganizerDirectory, "ModOrganizer.exe");
+		var programPath = relativePath is null ? null : new SkyrimRelativePath(relativePath).ToAbsolute(skyrimDirectory);
+		var expectedArguments = programPath is null ? string.Empty : $"\"{programPath}\"";
+
+		// Act
+		var startInfo = await StartModOrganizerInternalAsync(mocker, skyrimDirectory, programPath);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(startInfo.FileName, Is.EqualTo(modOrganizerExecutable));
+			Assert.That(startInfo.Arguments, Is.EqualTo(expectedArguments));
+			Assert.That(startInfo.UseShellExecute, Is.False);
+			Assert.That(startInfo.Verb, Is.Empty);
+			Assert.That(startInfo.WorkingDirectory, Is.EqualTo(modOrganizerDirectory));
+		});
+	}
+
+	[Test]
+	public async Task StartModOrganizer_NonGameProgramWithEnvironment_PassesVariablesThroughStartInfo()
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var skyrimDirectory = Path.Combine(Path.GetTempPath(), "Skyrim");
+		var modOrganizerDirectory = Path.Combine(skyrimDirectory, "Example MO");
+		var modOrganizerExecutable = Path.Combine(modOrganizerDirectory, "ModOrganizer.exe");
+		var programPath = new SkyrimRelativePath(Path.Combine("BethINI Standalone", "BethINI.exe"))
+			.ToAbsolute(skyrimDirectory);
+		var environment = new Dictionary<string, string> { ["EXAMPLE_PLAYER"] = "player-token" };
+
+		// Act
+		var startInfo = await StartModOrganizerInternalAsync(mocker, skyrimDirectory, programPath,
+			environment: environment);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(startInfo.FileName, Is.EqualTo(modOrganizerExecutable));
+			Assert.That(startInfo.Arguments, Is.EqualTo($"\"{programPath}\""));
+			Assert.That(startInfo.UseShellExecute, Is.False);
+			Assert.That(startInfo.Verb, Is.Empty);
+			Assert.That(startInfo.WorkingDirectory, Is.EqualTo(modOrganizerDirectory));
+			Assert.That(startInfo.Environment["EXAMPLE_PLAYER"], Is.EqualTo("player-token"));
+		});
+	}
+
+	[Test]
+	public async Task StartModOrganizer_OneShot_StartsCmdThroughModOrganizerWithoutElevation()
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var skyrimDirectory = Path.Combine(Path.GetTempPath(), "Skyrim");
+		var modOrganizerDirectory = Path.Combine(skyrimDirectory, "Example MO");
+		var modOrganizerExecutable = Path.Combine(modOrganizerDirectory, "ModOrganizer.exe");
+
+		// Act
+		var startInfo = await StartModOrganizerInternalAsync(mocker, skyrimDirectory, ModOrganizerService.CmdPath,
+			"/c \"echo Hello\"", assertSuccess: true);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(startInfo.FileName, Is.EqualTo(modOrganizerExecutable));
+			Assert.That(startInfo.Arguments, Is.EqualTo($"\"{ModOrganizerService.CmdPath}\" /c \"echo Hello\""));
+			Assert.That(startInfo.UseShellExecute, Is.False);
+			Assert.That(startInfo.Verb, Is.Empty);
+			Assert.That(startInfo.WorkingDirectory, Is.EqualTo(modOrganizerDirectory));
+		});
+	}
+
+	[TestCase("", "value")]
+	[TestCase("A=B", "value")]
+	[TestCase("A", "value\"")]
+	[TestCase("A", "value%")]
+	[TestCase("A", "line\nbreak")]
+	[TestCase("A", "value\0")]
+	public void StartModOrganizer_InvalidEnvironment_ThrowsWithoutStartingProcess(string name, string value)
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var skyrimDirectory = Path.Combine(Path.GetTempPath(), "Skyrim");
+		var programPath = new SkyrimRelativePath(Path.Combine("nested", "skse64_loader.exe"))
+			.ToAbsolute(skyrimDirectory);
+		var sut = CreateStartSut(mocker, skyrimDirectory);
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.StartModOrganizerInternal(programPath, null,
+				new Dictionary<string, string> { [name] = value }, false, CancellationToken.None),
+			Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("environment"));
 		mocker.GetMock<IProcessRunner>().VerifyNoOtherCalls();
 	}
 
@@ -544,6 +705,28 @@ public sealed class ModOrganizerServiceTests
 		// Assert
 		Assert.That(async () => await sut.GetSavesLocation(CancellationToken.None),
 			Throws.TypeOf<ProfileNotFoundException>().With.Property(nameof(ProfileNotFoundException.Profile)).EqualTo(selected));
+	}
+
+	private static ModOrganizerService CreateStartSut(AutoMocker mocker, string skyrimDirectory)
+	{
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = skyrimDirectory });
+		mocker.Use<Microsoft.Extensions.Logging.ILogger<ModOrganizerService>>(NullLogger<ModOrganizerService>.Instance);
+		mocker.Use(new FileIniDataParser());
+		return mocker.CreateInstance<ModOrganizerService>();
+	}
+
+	private static async Task<ProcessStartInfo> StartModOrganizerInternalAsync(AutoMocker mocker, string skyrimDirectory,
+		string? programPath, string? programArguments = null, IReadOnlyDictionary<string, string>? environment = null,
+		bool assertSuccess = false)
+	{
+		ProcessStartInfo? captured = null;
+		mocker.GetMock<IProcessRunner>()
+			.Setup(x => x.StartProcessAndAssertSuccess(It.IsAny<ProcessStartInfo>(), assertSuccess, CancellationToken.None, null))
+			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?>((startInfo, _, _, _) => captured = startInfo)
+			.Returns(Task.CompletedTask);
+		var sut = CreateStartSut(mocker, skyrimDirectory);
+		await sut.StartModOrganizerInternal(programPath, programArguments, environment, assertSuccess, CancellationToken.None);
+		return captured!;
 	}
 
 	private static void SetupWithRealModListEdits(AutoMocker mocker, string skyrimDirectory)
