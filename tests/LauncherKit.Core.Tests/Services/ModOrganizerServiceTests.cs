@@ -730,6 +730,197 @@ public sealed class ModOrganizerServiceTests
 	}
 
 	[Test]
+	public async Task ActivatePlugins_ActivateWithMissingPlugin_RunsModOrganizerOnceAndActivatesDiscoveredPlugin()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		SetupWithRealModListEdits(mocker, temp.Path);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var profileDirectory = Path.GetDirectoryName(CreateProfile(temp.Path, "Profile", "LocalSaves=true"))!;
+		var pluginsPath = Path.Combine(profileDirectory, "plugins.txt");
+		File.WriteAllLines(pluginsPath, ["# header", "*Existing.esp", "Inactive.esp"]);
+		mocker.GetMock<IProcessRunner>()
+			.Setup(x => x.StartProcessAndAssertSuccess(It.IsAny<ProcessStartInfo>(), true, CancellationToken.None, null))
+			.Callback(() => File.WriteAllLines(pluginsPath, ["# header", "*Existing.esp", "Inactive.esp", "NewPlugin.esp"]))
+			.Returns(Task.CompletedTask);
+
+		// Act
+		await sut.ActivatePlugins(["Inactive.esp", "NewPlugin.esp"], true, CancellationToken.None);
+
+		// Assert
+		using (Assert.EnterMultipleScope())
+		{
+			Assert.That(File.ReadAllLines(pluginsPath),
+				Is.EqualTo(new[] { "# header", "*Existing.esp", "*Inactive.esp", "*NewPlugin.esp" }));
+			mocker.GetMock<IProcessRunner>().Verify(
+				x => x.StartProcessAndAssertSuccess(It.IsAny<ProcessStartInfo>(), true, CancellationToken.None, null),
+				Times.Once);
+		}
+	}
+
+	[Test]
+	public async Task ActivatePlugins_ActivateWithPluginStillMissingAfterRefresh_LogsWarningAndActivatesFoundPlugins()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var logger = new RecordingLogger<ModOrganizerService>();
+		SetupWithRealModListEdits(mocker, temp.Path, logger);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var profileDirectory = Path.GetDirectoryName(CreateProfile(temp.Path, "Profile", "LocalSaves=true"))!;
+		var pluginsPath = Path.Combine(profileDirectory, "plugins.txt");
+		File.WriteAllLines(pluginsPath, ["# header", "Existing.esp"]);
+		mocker.GetMock<IProcessRunner>()
+			.Setup(x => x.StartProcessAndAssertSuccess(It.IsAny<ProcessStartInfo>(), true, CancellationToken.None, null))
+			.Returns(Task.CompletedTask);
+
+		// Act
+		await sut.ActivatePlugins(["Existing.esp", "StillMissing.esp"], true, CancellationToken.None);
+
+		// Assert
+		var warnings = logger.Entries.Where(x => x.Level == LogLevel.Warning).ToArray();
+		using (Assert.EnterMultipleScope())
+		{
+			Assert.That(File.ReadAllLines(pluginsPath), Is.EqualTo(new[] { "# header", "*Existing.esp" }));
+			Assert.That(warnings, Has.Length.EqualTo(1));
+			Assert.That(warnings[0].Message, Does.Contain("StillMissing.esp"));
+			mocker.GetMock<IProcessRunner>().Verify(
+				x => x.StartProcessAndAssertSuccess(It.IsAny<ProcessStartInfo>(), true, CancellationToken.None, null),
+				Times.Once);
+		}
+	}
+
+	[Test]
+	public async Task ActivatePlugins_ActivateWhenAllPluginsAlreadyPresent_DoesNotRunModOrganizer()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		SetupWithRealModListEdits(mocker, temp.Path);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var profileDirectory = Path.GetDirectoryName(CreateProfile(temp.Path, "Profile", "LocalSaves=true"))!;
+		var pluginsPath = Path.Combine(profileDirectory, "plugins.txt");
+		File.WriteAllLines(pluginsPath, ["# header", "*AlreadyActive.esp", "Inactive.esp"]);
+
+		// Act
+		await sut.ActivatePlugins(["AlreadyActive.esp", "Inactive.esp"], true, CancellationToken.None);
+
+		// Assert
+		Assert.That(File.ReadAllLines(pluginsPath),
+			Is.EqualTo(new[] { "# header", "*AlreadyActive.esp", "*Inactive.esp" }));
+		mocker.GetMock<IProcessRunner>().VerifyNoOtherCalls();
+	}
+
+	[Test]
+	public async Task ActivatePlugins_DeactivateWithMissingPlugin_DoesNotRunModOrganizerAndLogsWarning()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var logger = new RecordingLogger<ModOrganizerService>();
+		SetupWithRealModListEdits(mocker, temp.Path, logger);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var profileDirectory = Path.GetDirectoryName(CreateProfile(temp.Path, "Profile", "LocalSaves=true"))!;
+		var pluginsPath = Path.Combine(profileDirectory, "plugins.txt");
+		File.WriteAllLines(pluginsPath, ["# header", "*Active.esp"]);
+
+		// Act
+		await sut.ActivatePlugins(["Active.esp", "Missing.esp"], false, CancellationToken.None);
+
+		// Assert
+		var warnings = logger.Entries.Where(x => x.Level == LogLevel.Warning).ToArray();
+		using (Assert.EnterMultipleScope())
+		{
+			Assert.That(File.ReadAllLines(pluginsPath), Is.EqualTo(new[] { "# header", "Active.esp" }));
+			Assert.That(warnings, Has.Length.EqualTo(1));
+			Assert.That(warnings[0].Message, Does.Contain("Missing.esp"));
+		}
+		mocker.GetMock<IProcessRunner>().VerifyNoOtherCalls();
+	}
+
+	[Test]
+	public async Task ActivatePlugins_EmptyPluginList_DoesNothing()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		SetupForInstall(mocker, temp.Path, NullLogger<ModOrganizerService>.Instance);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+
+		// Act
+		await sut.ActivatePlugins([], true, CancellationToken.None);
+
+		// Assert
+		mocker.GetMock<IFileSystemUtils>().VerifyNoOtherCalls();
+		mocker.GetMock<IProcessRunner>().VerifyNoOtherCalls();
+	}
+
+	[Test]
+	public void ActivatePlugins_RefreshFails_PropagatesExceptionWithoutWritingPluginsTxt()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		SetupWithRealModListEdits(mocker, temp.Path);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var profileDirectory = Path.GetDirectoryName(CreateProfile(temp.Path, "Profile", "LocalSaves=true"))!;
+		var pluginsPath = Path.Combine(profileDirectory, "plugins.txt");
+		File.WriteAllLines(pluginsPath, ["Existing.esp"]);
+		mocker.GetMock<IProcessRunner>()
+			.Setup(x => x.StartProcessAndAssertSuccess(It.IsAny<ProcessStartInfo>(), true, CancellationToken.None, null))
+			.ThrowsAsync(new InvalidOperationException("MO2 failed"));
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.ActivatePlugins(["Existing.esp", "New.esp"], true, CancellationToken.None),
+			Throws.InvalidOperationException);
+		Assert.That(File.ReadAllLines(pluginsPath), Is.EqualTo(new[] { "Existing.esp" }));
+		mocker.GetMock<IFileSystemUtils>().Verify(
+			x => x.WriteAllLines(pluginsPath, It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()),
+			Times.Never);
+	}
+
+	[Test]
+	public async Task ActivateMod_ActivatingModWithPluginMissingFromPluginsTxt_RunsModOrganizerOnlyOnce()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		var logger = new RecordingLogger<ModOrganizerService>();
+		SetupWithRealModListEdits(mocker, temp.Path, logger);
+		var sut = mocker.CreateInstance<ModOrganizerService>();
+		var modListPath = SetupInstallProfile(temp.Path);
+		var pluginsPath = Path.Combine(Path.GetDirectoryName(modListPath)!, "plugins.txt");
+		var modDirectory = Directory.CreateDirectory(Path.Combine(sut.ModsDirectory, "MyMod")).FullName;
+		await File.WriteAllTextAsync(Path.Combine(modDirectory, "MyMod.esp"), string.Empty);
+		await File.WriteAllTextAsync(Path.Combine(modDirectory, "Missing.esp"), string.Empty);
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.DirectoryExists(modDirectory)).Returns(true);
+		fileSystem.Setup(x => x.IsDirectoryEmpty(modDirectory)).Returns(false);
+		mocker.GetMock<IProcessRunner>()
+			.Setup(x => x.StartProcessAndAssertSuccess(It.IsAny<ProcessStartInfo>(), true, CancellationToken.None, null))
+			.Callback(() => File.WriteAllLines(pluginsPath, ["MyMod.esp"]))
+			.Returns(Task.CompletedTask);
+
+		// Act
+		await sut.ActivateMod("MyMod", true, true, CancellationToken.None);
+
+		// Assert
+		var warnings = logger.Entries.Where(x => x.Level == LogLevel.Warning).ToArray();
+		using (Assert.EnterMultipleScope())
+		{
+			Assert.That(File.ReadAllLines(modListPath), Has.Some.EqualTo("+MyMod"));
+			Assert.That(File.ReadAllLines(pluginsPath), Is.EqualTo(new[] { "*MyMod.esp" }));
+			Assert.That(warnings, Has.Length.EqualTo(1));
+			Assert.That(warnings[0].Message, Does.Contain("Missing.esp"));
+			mocker.GetMock<IProcessRunner>().Verify(
+				x => x.StartProcessAndAssertSuccess(It.IsAny<ProcessStartInfo>(), true, CancellationToken.None, null),
+				Times.Once);
+		}
+	}
+
+	[Test]
 	public async Task MergePlugins_PartialPluginsFile_MergesItIntoPluginsAndRebuildsLoadOrder()
 	{
 		// Arrange
