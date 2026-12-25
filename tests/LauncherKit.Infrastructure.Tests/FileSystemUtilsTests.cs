@@ -1,3 +1,4 @@
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using LauncherKit.TestSupport;
@@ -291,6 +292,85 @@ public sealed class FileSystemUtilsTests
 
 		// Assert
 		Assert.That(result, Is.EqualTo(temp.Combine(Path.Combine("nested", "file.txt"))));
+	}
+
+	[Test]
+	public void ReadAllText_ExistingFile_ReturnsContent()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var file = temp.CreateFile("version.txt", "3.4.0-beta.1");
+		var sut = CreateSut();
+
+		// Act
+		var content = sut.ReadAllText(file);
+
+		// Assert
+		Assert.That(content, Is.EqualTo("3.4.0-beta.1"));
+	}
+
+	[Test]
+	public void WriteAllText_NewFile_WritesUtf8WithoutBomOrTrailingNewline()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var file = temp.Combine("version.txt");
+		var sut = CreateSut();
+
+		// Act
+		sut.WriteAllText(file, "3.3.1-beta.2");
+
+		// Assert
+		Assert.That(File.ReadAllBytes(file), Is.EqualTo("3.3.1-beta.2"u8.ToArray()));
+	}
+
+	[Test]
+	public void WriteAllText_ExistingFile_OverwritesContent()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var file = temp.CreateFile("version.txt", "old-longer-content");
+		var sut = CreateSut();
+
+		// Act
+		sut.WriteAllText(file, "new");
+
+		// Assert
+		Assert.That(File.ReadAllText(file), Is.EqualTo("new"));
+	}
+
+	[Test]
+	public void ReadLines_DefaultEncoding_ReadsUtf8Lines()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var expected = new[] { "alpha", "бетта", "gamma" };
+		var file = temp.Combine("utf8.txt");
+		File.WriteAllLines(file, expected);
+		var sut = CreateSut();
+
+		// Act
+		var lines = sut.ReadLines(file).ToArray();
+
+		// Assert
+		Assert.That(lines, Is.EqualTo(expected));
+	}
+
+	[Test]
+	public void ReadLines_ExplicitEncoding_ReadsUnicodeLines()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var expected = new[] { "$Other\tvalue", "$NowVersionMZV\t3.3.1" };
+		var file = temp.Combine("unicode.txt");
+		File.WriteAllLines(file, expected, new UnicodeEncoding(bigEndian: false, byteOrderMark: false));
+		var sut = CreateSut();
+
+		// Act
+		var lines = sut.ReadLines(file, Encoding.Unicode).ToArray();
+
+		// Assert
+		Assert.That(lines, Is.EqualTo(expected));
 	}
 
 	private static FileSystemUtils CreateSut()

@@ -15,6 +15,7 @@ namespace LauncherKit.Core.Services;
 /// </summary>
 public sealed class ModpackVersionProvider : IModpackVersionProvider
 {
+	private readonly IFileSystemUtils _fileSystemUtils;
 	private string? _versionFilePath;
 
 	public NuGetVersion? InstalledModpackVersion
@@ -32,8 +33,12 @@ public sealed class ModpackVersionProvider : IModpackVersionProvider
 
 	public event PropertyChangedEventHandler? PropertyChanged;
 
-	public ModpackVersionProvider(IOptionsMonitor<AppSettings> appSettingsMonitor, IOptions<LauncherProductOptions> product)
+	public ModpackVersionProvider(
+		IOptionsMonitor<AppSettings> appSettingsMonitor,
+		IOptions<LauncherProductOptions> product,
+		IFileSystemUtils fileSystemUtils)
 	{
+		_fileSystemUtils = fileSystemUtils;
 		appSettingsMonitor.ToObservable()
 			.Subscribe(appSettings =>
 			{
@@ -49,8 +54,8 @@ public sealed class ModpackVersionProvider : IModpackVersionProvider
 		InstalledModpackVersion = GetInstalledModpackVersion();
 
 		NuGetVersion? GetInstalledModpackVersion() =>
-			_versionFilePath != null && File.Exists(_versionFilePath)
-				? NuGetVersion.Parse(File.ReadAllText(_versionFilePath))
+			_versionFilePath != null && _fileSystemUtils.FileExists(_versionFilePath)
+				? NuGetVersion.Parse(_fileSystemUtils.ReadAllText(_versionFilePath))
 				: null;
 	}
 }
