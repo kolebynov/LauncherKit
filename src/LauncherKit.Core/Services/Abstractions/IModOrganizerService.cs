@@ -75,10 +75,8 @@ public interface IModOrganizerService
 
 	/// <summary>
 	/// Starts Mod Organizer through shell execution, running <paramref name="programPath"/> through it when it is not
-	/// <see langword="null"/>, and waits until Mod Organizer exits. Mod Organizer starts elevated (<c>runas</c>) only
-	/// when <paramref name="programPath"/> is the Skyrim directory's root <c>skse64_loader.exe</c>, compared normalized
-	/// and case-insensitively; every other program, a <see langword="null"/> path opening Mod Organizer itself and
-	/// one-shot refreshes start it without elevation.
+	/// <see langword="null"/>, and waits until Mod Organizer exits. Requests elevation (<c>runas</c>) for standalone
+	/// Mod Organizer and the Skyrim directory's root <c>skse64_loader.exe</c>, not for other tools or refreshes.
 	/// </summary>
 	/// <exception cref="Exceptions.ModOrganizerExecutableNotFoundException">
 	/// The Mod Organizer executable is missing; nothing is started.
@@ -86,13 +84,13 @@ public interface IModOrganizerService
 	/// <param name="environment">
 	/// Variables Mod Organizer and the programs it starts get. Shell execution cannot pass
 	/// <c>ProcessStartInfo.Environment</c>, so a non-empty environment is set by a hidden <c>cmd.exe</c> that runs Mod
-	/// Organizer, elevated for the game launch and with the launcher's rights otherwise. Names and values must not
+	/// Organizer with the same elevation policy. Names and values must not
 	/// contain quotes, percent signs or line breaks, and names must not contain <c>=</c>.
 	/// </param>
 	Task StartModOrganizer(SkyrimRelativePath? programPath, string? programArguments,
 		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken);
 
-	/// <summary>Runs a one-shot Mod Organizer refresh without elevation and waits until it exits.</summary>
+	/// <summary>Runs <c>7z.exe -h</c> through Mod Organizer without requesting elevation and waits for it to exit.</summary>
 	Task OneShotStartModOrganizer(CancellationToken cancellationToken);
 
 	/// <summary>

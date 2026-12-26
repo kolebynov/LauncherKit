@@ -31,7 +31,7 @@ public interface IInstallAppTaskProvider
 	/// Running it for a listed version without <see cref="ModFeedItem.SupportsUninstall"/> throws
 	/// <see cref="InvalidOperationException"/>.
 	/// </summary>
-	AppTask CreateModUninstallAppTask(ModFeedData modFeed);
+	ValueTask<AppTask> CreateModUninstallAppTask(ModFeedData modFeed, CancellationToken cancellationToken);
 
 	/// <summary>
 	/// Whether the mod is installed, can be updated to the newest version supporting <paramref name="modpackVersion"/>
