@@ -90,7 +90,7 @@ public interface IModOrganizerService
 	Task StartModOrganizer(SkyrimRelativePath? programPath, string? programArguments,
 		IReadOnlyDictionary<string, string>? environment, bool assertSuccess, CancellationToken cancellationToken);
 
-	/// <summary>Runs <c>7z.exe -h</c> through Mod Organizer without requesting elevation and waits for it to exit.</summary>
+	/// <summary>Runs a one-shot Mod Organizer refresh without requesting elevation and waits for it to exit.</summary>
 	Task OneShotStartModOrganizer(CancellationToken cancellationToken);
 
 	/// <summary>

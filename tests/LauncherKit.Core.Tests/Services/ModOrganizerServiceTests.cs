@@ -557,16 +557,15 @@ public sealed class ModOrganizerServiceTests
 	}
 
 	[Test]
-	public async Task OneShotStartModOrganizer_Refresh_RunsLauncherSevenZipWithoutElevation()
+	public async Task OneShotStartModOrganizer_CyrillicLauncherPath_RunsSystemCmdWithoutElevation()
 	{
 		// Arrange
 		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
 		var skyrimDirectory = Path.Combine(Path.GetTempPath(), "Skyrim");
 		var modOrganizerDirectory = Path.Combine(skyrimDirectory, "Example MO");
 		var modOrganizerExecutable = Path.Combine(modOrganizerDirectory, "ModOrganizer.exe");
-		var root = Path.Combine(Path.GetTempPath(), "Launcher Root");
+		var root = Path.Combine(Path.GetTempPath(), "Пользователь", "Лаунчер");
 		mocker.GetMock<ILaunchersRootDirectoryManager>().SetupGet(x => x.Directory).Returns(root);
-		var sevenZip = Path.Combine(root, "Tools", "7-Zip", "7z.exe");
 		ProcessStartInfo? startInfo = null;
 		mocker.GetMock<IProcessRunner>()
 			.Setup(x => x.StartProcessAndAssertSuccess(It.IsAny<ProcessStartInfo>(), true, CancellationToken.None, null))
@@ -582,7 +581,7 @@ public sealed class ModOrganizerServiceTests
 		Assert.Multiple(() =>
 		{
 			Assert.That(startInfo.FileName, Is.EqualTo(modOrganizerExecutable));
-			Assert.That(startInfo.Arguments, Is.EqualTo($"\"{sevenZip}\" -h"));
+			Assert.That(startInfo.Arguments, Is.EqualTo($"run -a \"/c echo Hello\" \"{ModOrganizerService.CmdPath}\""));
 			Assert.That(startInfo.UseShellExecute, Is.True);
 			Assert.That(startInfo.Verb, Is.Empty);
 			Assert.That(startInfo.WorkingDirectory, Is.EqualTo(modOrganizerDirectory));
@@ -1339,7 +1338,6 @@ public sealed class ModOrganizerServiceTests
 	private static void SetupForInstall(AutoMocker mocker, string skyrimDirectory, ILogger<ModOrganizerService> logger)
 	{
 		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = skyrimDirectory });
-		mocker.GetMock<ILaunchersRootDirectoryManager>().SetupGet(x => x.Directory).Returns(skyrimDirectory);
 		mocker.Use<ILogger<ModOrganizerService>>(logger);
 		mocker.Use(new FileIniDataParser());
 	}

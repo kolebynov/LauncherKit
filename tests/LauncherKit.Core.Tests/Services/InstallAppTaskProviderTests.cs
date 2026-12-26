@@ -254,7 +254,8 @@ public sealed class InstallAppTaskProviderTests
 	public async Task CreateModUninstallAppTask_FeedVersion_RollsBackStepsThenUninstallsMod()
 	{
 		// Arrange
-		var mocker = CreateDependencyMocker();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		mocker.Use<ILogger<InstallAppTaskProvider>>(NullLogger<InstallAppTaskProvider>.Instance);
 		var modOrganizer = mocker.GetMock<IModOrganizerService>();
 		modOrganizer.Setup(x => x.IsModInstalled("Mod")).Returns(true);
 		modOrganizer.SetupGet(x => x.InstalledMods).Returns(
@@ -267,13 +268,11 @@ public sealed class InstallAppTaskProviderTests
 		var sut = mocker.CreateInstance<InstallAppTaskProvider>();
 
 		// Act
-		var appTask = await sut.CreateModUninstallAppTask(mod, CancellationToken.None);
-		var names = await RunMicroTasks(mocker, appTask);
+		var names = await RunMicroTasks(mocker, sut.CreateModUninstallAppTask(mod));
 
 		// Assert
 		Assert.Multiple(() =>
 		{
-			Assert.That(appTask.Dependencies.Select(x => x.Id), Is.EqualTo(new[] { "InstallSevenZip" }));
 			Assert.That(names, Is.EqualTo(new object[] { new MicroTaskDescription.Custom("rollback 1.0.0"), new MicroTaskDescription.UninstallMod("Mod"), MicroTaskDescription.DeleteBackups.Instance }));
 			modOrganizer.Verify(x => x.UninstallMod("Mod", CancellationToken.None), Times.Once);
 		});
@@ -283,7 +282,8 @@ public sealed class InstallAppTaskProviderTests
 	public async Task CreateModUninstallAppTask_VersionNotInFeed_OnlyRemovesMod()
 	{
 		// Arrange
-		var mocker = CreateDependencyMocker();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		mocker.Use<ILogger<InstallAppTaskProvider>>(NullLogger<InstallAppTaskProvider>.Instance);
 		var modOrganizer = mocker.GetMock<IModOrganizerService>();
 		modOrganizer.Setup(x => x.IsModInstalled("Mod")).Returns(true);
 		modOrganizer.SetupGet(x => x.InstalledMods).Returns(
@@ -295,7 +295,7 @@ public sealed class InstallAppTaskProviderTests
 		var sut = mocker.CreateInstance<InstallAppTaskProvider>();
 
 		// Act
-		await RunMicroTasks(mocker, await sut.CreateModUninstallAppTask(mod, CancellationToken.None));
+		await RunMicroTasks(mocker, sut.CreateModUninstallAppTask(mod));
 
 		// Assert
 		modOrganizer.Verify(x => x.UninstallMod("Mod", CancellationToken.None), Times.Once);
@@ -305,7 +305,7 @@ public sealed class InstallAppTaskProviderTests
 	public async Task CreateModUninstallAppTask_UnfinishedInstallation_RollsBackUnfinishedVersion()
 	{
 		// Arrange: meta.ini of the interrupted 1.0.0 installation has the archive's own version, which is not listed.
-		var mocker = CreateDependencyMocker();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
 		var modOrganizer = mocker.GetMock<IModOrganizerService>();
 		modOrganizer.Setup(x => x.IsModInstalled("Mod")).Returns(true);
 		modOrganizer.SetupGet(x => x.InstalledMods).Returns(
@@ -319,17 +319,18 @@ public sealed class InstallAppTaskProviderTests
 		var sut = mocker.CreateInstance<InstallAppTaskProvider>();
 
 		// Act
-		var names = await RunMicroTasks(mocker, await sut.CreateModUninstallAppTask(mod, CancellationToken.None));
+		var names = await RunMicroTasks(mocker, sut.CreateModUninstallAppTask(mod));
 
 		// Assert
 		Assert.That(names, Is.EqualTo(new object[] { new MicroTaskDescription.Custom("rollback 1.0.0"), new MicroTaskDescription.UninstallMod("Mod"), MicroTaskDescription.DeleteBackups.Instance }));
 	}
 
 	[Test]
-	public async Task CreateModUninstallAppTask_FeedVersionWithoutUninstallSupport_Throws()
+	public void CreateModUninstallAppTask_FeedVersionWithoutUninstallSupport_Throws()
 	{
 		// Arrange
-		var mocker = CreateDependencyMocker();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		mocker.Use<ILogger<InstallAppTaskProvider>>(NullLogger<InstallAppTaskProvider>.Instance);
 		var modOrganizer = mocker.GetMock<IModOrganizerService>();
 		modOrganizer.Setup(x => x.IsModInstalled("Mod")).Returns(true);
 		modOrganizer.SetupGet(x => x.InstalledMods).Returns(
@@ -337,7 +338,7 @@ public sealed class InstallAppTaskProviderTests
 		var mod = CreateMod([new InstallStep { Actions = [new InstallAction.ChangeProfile("Graph pack")], CanRollback = true }], []);
 		SetupUnfinishedInstallation(mocker, null);
 		var sut = mocker.CreateInstance<InstallAppTaskProvider>();
-		var appTask = await sut.CreateModUninstallAppTask(mod, CancellationToken.None);
+		var appTask = sut.CreateModUninstallAppTask(mod);
 
 		// Act
 		void Act() => appTask.MicroTasksProvider(CreateMicroTasksProviderContext(mocker));
@@ -817,7 +818,7 @@ public sealed class InstallAppTaskProviderTests
 		var sut = mocker.CreateInstance<InstallAppTaskProvider>();
 
 		// Act
-		await RunMicroTasks(mocker, await sut.CreateModUninstallAppTask(addon, CancellationToken.None));
+		await RunMicroTasks(mocker, sut.CreateModUninstallAppTask(addon));
 
 		// Assert
 		modOrganizer.Verify(x => x.UninstallMod(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -860,7 +861,7 @@ public sealed class InstallAppTaskProviderTests
 			.Returns([]);
 		mocker.GetMock<IInstallBackupService>().Setup(x => x.Delete(InstallBackupId.ForMod("Addon")));
 		var sut = mocker.CreateInstance<InstallAppTaskProvider>();
-		await RunMicroTasks(mocker, await sut.CreateModUninstallAppTask(addon, CancellationToken.None));
+		await RunMicroTasks(mocker, sut.CreateModUninstallAppTask(addon));
 
 		// Act
 		var keptWhileUserInstalled = await keepsMod!("Library", CancellationToken.None);
@@ -1296,7 +1297,7 @@ public sealed class InstallAppTaskProviderTests
 			.Returns([]);
 		mocker.GetMock<IInstallBackupService>().Setup(x => x.Delete(InstallBackupId.ForMod("Addon")));
 		var sut = mocker.CreateInstance<InstallAppTaskProvider>();
-		await RunMicroTasks(mocker, await sut.CreateModUninstallAppTask(addon, CancellationToken.None));
+		await RunMicroTasks(mocker, sut.CreateModUninstallAppTask(addon));
 
 		// Act
 		var keepsLibrary = await keepsMod!("library", CancellationToken.None);

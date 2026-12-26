@@ -10,7 +10,6 @@ using Microsoft.Extensions.Options;
 using NuGet.Versioning;
 using LauncherKit.Core.Backups;
 using LauncherKit.Core.Exceptions;
-using LauncherKit.Core.Extensions;
 using LauncherKit.Core.Feed.Mods;
 using LauncherKit.Core.Models;
 using LauncherKit.Core.Services.Abstractions;
@@ -34,7 +33,6 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 	private readonly FileIniDataParser _fileIniDataParser;
 	private readonly IFileSystemUtils _fileSystemUtils;
 	private readonly ISevenZipService _sevenZipService;
-	private readonly ILaunchersRootDirectoryManager _launchersRootDirectoryManager;
 	private readonly IInstallBackupService _installBackupService;
 	private readonly string _modOrganizerDirectory;
 	private readonly string _iniPath;
@@ -69,15 +67,13 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 
 	public ModOrganizerService(IOptionsSnapshot<AppSettings> appSettings, ILogger<ModOrganizerService> logger,
 		IProcessRunner processRunner, FileIniDataParser fileIniDataParser, IFileSystemUtils fileSystemUtils,
-		ISevenZipService sevenZipService, IInstallBackupService installBackupService, IOptions<LauncherProductOptions> product,
-		ILaunchersRootDirectoryManager launchersRootDirectoryManager)
+		ISevenZipService sevenZipService, IInstallBackupService installBackupService, IOptions<LauncherProductOptions> product)
 	{
 		_logger = logger;
 		_processRunner = processRunner;
 		_fileIniDataParser = fileIniDataParser;
 		_fileSystemUtils = fileSystemUtils;
 		_sevenZipService = sevenZipService;
-		_launchersRootDirectoryManager = launchersRootDirectoryManager;
 		_installBackupService = installBackupService;
 		_userModsSeparator = product.Value.UserModsSeparator;
 		_modOrganizerDirectory = appSettings.Value.GetModOrganizerDirectory(product.Value) ??
@@ -436,8 +432,10 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 	public Task OneShotStartModOrganizer(CancellationToken cancellationToken)
 	{
 		EnsureModOrganizerNotRunning();
-		// Run a short-lived local program so MO2 refreshes its lists without starting a command shell.
-		return StartModOrganizerInternal(_launchersRootDirectoryManager.SevenZipExePath, "-h", null, true, cancellationToken);
+		// The legacy invocation can return success even when MO2 fails to start the program.
+		// Use system cmd.exe rather than a helper under a potentially Cyrillic launcher path.
+		var startInfo = CreateStartInfo(CmdPath, $"run -a \"/c echo Hello\" \"{CmdPath}\"", null);
+		return _processRunner.StartProcessAndAssertSuccess(startInfo, true, cancellationToken);
 	}
 
 	public async Task<DeletedSavesInfo> DeleteOldSaves(int savesToKeep, CancellationToken cancellationToken)

@@ -364,7 +364,7 @@ public sealed class InstallAppTaskProvider : IInstallAppTaskProvider
 		return microTasks;
 	}
 
-	public async ValueTask<AppTask> CreateModUninstallAppTask(ModFeedData modFeed, CancellationToken cancellationToken)
+	public AppTask CreateModUninstallAppTask(ModFeedData modFeed)
 	{
 		var modName = modFeed.Name;
 		return new AppTask($"Uninstall_{modName}", new AppTaskDescription.UninstallMod(modName),
@@ -396,7 +396,7 @@ public sealed class InstallAppTaskProvider : IInstallAppTaskProvider
 					microTasksFactory.CreateDelegateMicroTask(
 						(_, ct) => _modOrganizerService.UninstallMod(modName, ct).AsValueTask(), new MicroTaskDescription.UninstallMod(modName)),
 				];
-			}, [await _prerequisitesAppTaskProvider.CreateInstallSevenZipTask(cancellationToken)], null);
+			}, [], null);
 	}
 
 	public ModInstallState GetModInstallState(ModFeedData modFeed, NuGetVersion? modpackVersion)

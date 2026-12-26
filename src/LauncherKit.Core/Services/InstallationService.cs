@@ -183,8 +183,8 @@ public sealed class InstallationService : IInstallationService, IDisposable
 			return;
 		try
 		{
-			var task = await _installAppTaskProvider.CreateModUninstallAppTask(mod, cancellationToken);
-			await _appTaskQueue.EnqueueAndWaitForCompletion(task, cancellationToken);
+			await _appTaskQueue.EnqueueAndWaitForCompletion(_installAppTaskProvider.CreateModUninstallAppTask(mod),
+				cancellationToken);
 		}
 		finally
 		{

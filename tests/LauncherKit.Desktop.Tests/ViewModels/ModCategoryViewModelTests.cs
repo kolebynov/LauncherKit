@@ -114,7 +114,7 @@ public sealed class ModCategoryViewModelTests
 		var state = ModInstallState.Installed(isUpdateAvailable: false, isUninstallSupported: true);
 		mocker.GetMock<IInstallAppTaskProvider>().Setup(x => x.GetModInstallState(future, ModpackVersion)).Returns(() => state);
 		var uninstall = new AppTask("UninstallFuture", new AppTaskDescription.Custom("Uninstall"), _ => [], [], null);
-		mocker.GetMock<IInstallAppTaskProvider>().Setup(x => x.CreateModUninstallAppTask(future, It.IsAny<CancellationToken>())).ReturnsAsync(uninstall);
+		mocker.GetMock<IInstallAppTaskProvider>().Setup(x => x.CreateModUninstallAppTask(future)).Returns(uninstall);
 		mocker.GetMock<IAppTaskQueue>().Setup(x => x.EnqueueAndWaitForCompletion(uninstall, It.IsAny<CancellationToken>()))
 			.Callback(() =>
 			{
@@ -150,7 +150,7 @@ public sealed class ModCategoryViewModelTests
 		var state = ModInstallState.Installed(isUpdateAvailable: false, isUninstallSupported: true);
 		mocker.GetMock<IInstallAppTaskProvider>().Setup(x => x.GetModInstallState(future, ModpackVersion)).Returns(() => state);
 		var uninstall = new AppTask("UninstallFuture", new AppTaskDescription.Custom("Uninstall"), _ => [], [], null);
-		mocker.GetMock<IInstallAppTaskProvider>().Setup(x => x.CreateModUninstallAppTask(future, It.IsAny<CancellationToken>())).ReturnsAsync(uninstall);
+		mocker.GetMock<IInstallAppTaskProvider>().Setup(x => x.CreateModUninstallAppTask(future)).Returns(uninstall);
 		mocker.GetMock<IAppTaskQueue>().Setup(x => x.EnqueueAndWaitForCompletion(uninstall, It.IsAny<CancellationToken>()))
 			.Callback(() => state = ModInstallState.NotInstalled)
 			.Returns(Task.CompletedTask);
@@ -266,8 +266,7 @@ public sealed class ModCategoryViewModelTests
 				It.IsAny<ModDependencyReservations>(), It.IsAny<CancellationToken>()))
 			.ReturnsAsync(install);
 		mocker.GetMock<IInstallAppTaskProvider>()
-			.Setup(x => x.CreateModUninstallAppTask(It.Is<ModFeedData>(m => m.Name == "Lite"), It.IsAny<CancellationToken>()))
-			.ReturnsAsync(uninstall);
+			.Setup(x => x.CreateModUninstallAppTask(It.Is<ModFeedData>(m => m.Name == "Lite"))).Returns(uninstall);
 		mocker.GetMock<IAppTaskQueue>().Setup(x => x.EnqueueAndWaitForCompletion(install, It.IsAny<CancellationToken>()))
 			.Callback(() => state = ModInstallState.Installed(isUpdateAvailable: false, isUninstallSupported: true))
 			.Returns(Task.CompletedTask);

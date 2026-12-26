@@ -293,7 +293,7 @@ The kit registers `INotificationService` (`LauncherKit.Desktop.Services`, single
 
 #### Game environment
 
-Mod Organizer requests administrator rights when opened on its own or when starting Skyrim's root `skse64_loader.exe`. This also lets players start Skyrim from Mod Organizer. Tools such as BethINI and automatic refreshes do not request elevation. To refresh the mod and plugin lists, the launcher runs `7z.exe -h` through Mod Organizer. Mod installation and removal both ensure the launcher's 7-Zip is available first.
+Mod Organizer requests administrator rights when opened on its own or when starting Skyrim's root `skse64_loader.exe`. This also lets players start Skyrim from Mod Organizer. Tools such as BethINI and automatic refreshes do not request elevation. Refreshes use the Windows command processor so Mod Organizer does not need to start a helper from the launcher's installation directory.
 
 Programs started through `CreateRunGameTask` get the environment variables of every registered `IGameEnvironmentProvider` (`LauncherKit.Core`, `GetEnvironment(GameLaunch, CancellationToken)`, read right before the start; the kit registers none), e.g. the player's identity for the game's plugins. Shell execution cannot pass variables directly, so a non-empty environment is set by a hidden `cmd.exe` that runs Mod Organizer with the same elevation policy. Launches without variables start Mod Organizer directly. Names must be unique across providers, and names and values must not contain quotes, percent signs or line breaks.
 
