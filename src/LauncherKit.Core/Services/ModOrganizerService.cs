@@ -10,6 +10,7 @@ using Microsoft.Extensions.Options;
 using NuGet.Versioning;
 using LauncherKit.Core.Backups;
 using LauncherKit.Core.Exceptions;
+using LauncherKit.Core.Extensions;
 using LauncherKit.Core.Feed.Mods;
 using LauncherKit.Core.Models;
 using LauncherKit.Core.Services.Abstractions;
@@ -33,6 +34,7 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 	private readonly FileIniDataParser _fileIniDataParser;
 	private readonly IFileSystemUtils _fileSystemUtils;
 	private readonly ISevenZipService _sevenZipService;
+	private readonly ILaunchersRootDirectoryManager _launchersRootDirectoryManager;
 	private readonly IInstallBackupService _installBackupService;
 	private readonly string _modOrganizerDirectory;
 	private readonly string _iniPath;
@@ -67,13 +69,15 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 
 	public ModOrganizerService(IOptionsSnapshot<AppSettings> appSettings, ILogger<ModOrganizerService> logger,
 		IProcessRunner processRunner, FileIniDataParser fileIniDataParser, IFileSystemUtils fileSystemUtils,
-		ISevenZipService sevenZipService, IInstallBackupService installBackupService, IOptions<LauncherProductOptions> product)
+		ISevenZipService sevenZipService, IInstallBackupService installBackupService, IOptions<LauncherProductOptions> product,
+		ILaunchersRootDirectoryManager launchersRootDirectoryManager)
 	{
 		_logger = logger;
 		_processRunner = processRunner;
 		_fileIniDataParser = fileIniDataParser;
 		_fileSystemUtils = fileSystemUtils;
 		_sevenZipService = sevenZipService;
+		_launchersRootDirectoryManager = launchersRootDirectoryManager;
 		_installBackupService = installBackupService;
 		_userModsSeparator = product.Value.UserModsSeparator;
 		_modOrganizerDirectory = appSettings.Value.GetModOrganizerDirectory(product.Value) ??
@@ -432,7 +436,8 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 	public Task OneShotStartModOrganizer(CancellationToken cancellationToken)
 	{
 		EnsureModOrganizerNotRunning();
-		return StartModOrganizerInternal(CmdPath, "/c \"echo Hello\"", null, true, cancellationToken);
+		// Run a short-lived local program so MO2 refreshes its lists without starting a command shell.
+		return StartModOrganizerInternal(_launchersRootDirectoryManager.SevenZipExePath, "-h", null, true, cancellationToken);
 	}
 
 	public async Task<DeletedSavesInfo> DeleteOldSaves(int savesToKeep, CancellationToken cancellationToken)
@@ -605,7 +610,7 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 		}
 
 		// Shell execution cannot pass ProcessStartInfo.Environment, so variables are set by a hidden cmd.exe, which
-		// runs Mod Organizer, waits for it and exits with its exit code. Only the game launch is elevated.
+		// runs Mod Organizer, waits for it and exits with its exit code.
 		var startInfo = environment is { Count: > 0 }
 			? new ProcessStartInfo(CmdPath, CreateCommandWithEnvironment(environment, arguments))
 			{
@@ -613,7 +618,8 @@ public sealed partial class ModOrganizerService : IModOrganizerService
 			}
 			: new ProcessStartInfo(_moExePath, arguments);
 		startInfo.UseShellExecute = true;
-		if (GameProgram.IsGame(programPath, _skyrimDirectory))
+		// Standalone MO2 can also start the game from its own UI.
+		if (programPath is null || GameProgram.IsGame(programPath, _skyrimDirectory))
 		{
 			startInfo.Verb = "runas";
 		}
