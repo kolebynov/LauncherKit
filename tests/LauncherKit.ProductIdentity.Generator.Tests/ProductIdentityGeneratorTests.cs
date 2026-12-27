@@ -36,7 +36,6 @@ public sealed class ProductIdentityGeneratorTests
 			Assert.That(options.ModpackVersionFile, Is.EqualTo(Path.Combine("[EX] Mod Organizer", "mods", "version.txt")));
 			Assert.That(options.RegistryKey, Is.EqualTo(@"HKEY_CURRENT_USER\Software\Example\Launcher"));
 			Assert.That(options.Version, Is.EqualTo("1.25.0-beta.42"));
-			Assert.DoesNotThrow(options.Validate);
 		});
 	}
 

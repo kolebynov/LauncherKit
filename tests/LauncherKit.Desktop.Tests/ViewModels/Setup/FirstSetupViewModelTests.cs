@@ -509,6 +509,88 @@ public sealed class FirstSetupViewModelTests
 		}
 	}
 
+	[Test]
+	public async Task SkyrimStep_UnusableDirectory_StaysAndPreservesSettings()
+	{
+		// Arrange
+		using var directory = new TempDirectory();
+		using var other = new TempDirectory();
+		var mocker = CreateMocker(new AppSettings());
+		mocker.GetMock<ISkyrimInstallationChecker>().Setup(x => x.CheckSkyrimDirectory(It.IsAny<string>()))
+			.Returns(SkyrimDirectoryCheckResult.NotSkyrimDirectory.Instance);
+		mocker.GetMock<IDirectoryPreparationService>()
+			.Setup(x => x.PrepareChosenDirectories(directory.Path, null))
+			.Returns(new DirectoryPreparationResult.Failed(
+				[new DirectoryFailure(DirectorySetting.SkyrimDirectory, directory.Path)]));
+		var steps = CreateKitSteps(mocker, out var context);
+		var sut = CreateSut(mocker, context, steps);
+		await sut.Start();
+		var skyrimStep = (SkyrimDirectorySetupStepViewModel)sut.CurrentStep!;
+		skyrimStep.Directory.SelectedDirectory = directory.Path;
+
+		// Act
+		await skyrimStep.NextCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.CurrentStep, Is.SameAs(skyrimStep));
+			Assert.That(context.Settings.App.SkyrimDirectory, Is.Null);
+		});
+
+		// Act: reselecting a usable directory advances and applies it
+		skyrimStep.Directory.SelectedDirectory = other.Path;
+		await skyrimStep.NextCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.CurrentStep, Is.Not.SameAs(skyrimStep));
+			Assert.That(context.Settings.App.SkyrimDirectory, Is.EqualTo(other.Path));
+		});
+	}
+
+	[Test]
+	public async Task AppDataDirectoryStep_UnusableDirectory_StaysAndPreservesSettings()
+	{
+		// Arrange
+		using var unusable = new TempDirectory();
+		using var valid = new TempDirectory();
+		var mocker = CreateMocker(new AppSettings { SkyrimDirectory = "Skyrim" });
+		mocker.GetMock<IDirectoryPreparationService>()
+			.Setup(x => x.PrepareChosenDirectories(null, unusable.Path))
+			.Returns(new DirectoryPreparationResult.Failed(
+				[new DirectoryFailure(DirectorySetting.AppDataDirectory, unusable.Path)]));
+		var steps = CreateKitSteps(mocker, out var context);
+		var sut = CreateSut(mocker, context, steps);
+		await sut.Start();
+		var dataStep = (AppDataDirectorySetupStepViewModel)sut.CurrentStep!;
+		dataStep.Directory.SelectedDirectory = unusable.Path;
+
+		// Act
+		await dataStep.NextCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.CurrentStep, Is.SameAs(dataStep));
+			Assert.That(context.Settings.App.AppDataDirectory, Is.Null);
+			Assert.That(context.Settings.App.SkyrimDirectory, Is.EqualTo("Skyrim"));
+		});
+
+		// Act: reselecting a usable directory advances and applies it without touching Skyrim
+		dataStep.Directory.SelectedDirectory = valid.Path;
+		await dataStep.NextCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.CurrentStep, Is.InstanceOf<AvailabilitySetupStepViewModel>());
+			Assert.That(context.Settings.App.AppDataDirectory, Is.EqualTo(valid.Path));
+			Assert.That(context.Settings.App.SkyrimDirectory, Is.EqualTo("Skyrim"));
+		});
+	}
+
 	private static FeedAvailabilityCheckResult CheckResultFor(CheckAvailabilityStatus status) => status switch
 	{
 		CheckAvailabilityStatus.Success => FeedAvailabilityCheckResult.Main.Instance,
@@ -545,6 +627,9 @@ public sealed class FirstSetupViewModelTests
 		storage.Setup(x => x.Set(AvailabilityCheckState.CheckSucceededKey, "1"));
 		mocker.Use(new AvailabilityCheckState(storage.Object));
 		mocker.GetMock<ISettingsService>().Setup(x => x.GetSettings()).Returns(CreateSettings(app));
+		mocker.GetMock<IDirectoryPreparationService>()
+			.Setup(x => x.PrepareChosenDirectories(It.IsAny<string?>(), It.IsAny<string?>()))
+			.Returns(DirectoryPreparationResult.Success.Instance);
 		return mocker;
 	}
 

@@ -11,14 +11,13 @@ namespace LauncherKit.Desktop.Services;
 /// <summary>
 /// Shows one toast listing the installed mods that have updates (<see cref="IInstallationService.GetModInstallState"/>),
 /// by display name in feed order. Scoped to a configured installation; <see cref="LauncherKitApp"/> starts it once, for the
-/// scope configured at startup, when the main window opens. Disposing it (with its scope) cancels the check and drops a
-/// toast not yet shown.
+/// scope configured at startup, when the main window opens. Disposing it (with its scope) cancels the check and closes a
+/// pending or shown toast.
 /// </summary>
 public sealed class ModUpdateNotifications(
 	IFeedProvider feedProvider,
 	IModpackVersionProvider modpackVersionProvider,
 	IInstallationService installationService,
-	IUiDispatcher uiDispatcher,
 	INotificationService notifications,
 	IStringLocalizer<DesktopStrings> strings,
 	ILogger<ModUpdateNotifications> logger) : IDisposable
@@ -27,6 +26,7 @@ public sealed class ModUpdateNotifications(
 	private readonly CancellationTokenSource _disposeCts = new();
 	private bool _disposed;
 	private Task? _check;
+	private AppNotification? _notification;
 
 	/// <summary>
 	/// Starts the check on the first call and returns it; later calls return the same check. Never fails: errors are
@@ -56,6 +56,11 @@ public sealed class ModUpdateNotifications(
 			_disposed = true;
 			_disposeCts.Cancel();
 			_disposeCts.Dispose();
+			if (_notification is { } notification)
+			{
+				_notification = null;
+				notifications.Close(notification);
+			}
 		}
 	}
 
@@ -78,10 +83,13 @@ public sealed class ModUpdateNotifications(
 				Title = strings[DesktopStrings.ModUpdatesAvailable],
 				Message = string.Join('\n', names),
 			};
-			uiDispatcher.Post(() =>
+			lock (_lock)
 			{
-				if (!cancellationToken.IsCancellationRequested) notifications.Show(notification);
-			});
+				// A disposed scope must not submit after its Close.
+				if (_disposed) return;
+				notifications.Show(notification);
+				_notification = notification;
+			}
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{

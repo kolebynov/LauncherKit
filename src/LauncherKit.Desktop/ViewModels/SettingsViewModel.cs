@@ -16,6 +16,7 @@ public partial class SettingsViewModel : BaseActivatableViewModel
 	private const long BytesPerMegabyte = 1024 * 1024;
 
 	private readonly ISettingsService _settingsService;
+	private readonly IDirectoryPreparationService _directoryPreparation;
 
 	public DirectoryBrowserViewModel SkyrimDirectoryBrowserViewModel { get; }
 
@@ -44,9 +45,10 @@ public partial class SettingsViewModel : BaseActivatableViewModel
 	public partial bool HaveUnsavedChanges { get; private set; }
 
 	public SettingsViewModel(ISettingsService settingsService, IUiDispatcher dispatcher,
-		DiscordIntegrationViewModel? discordIntegration = null)
+		IDirectoryPreparationService directoryPreparation, DiscordIntegrationViewModel? discordIntegration = null)
 	{
 		_settingsService = settingsService;
+		_directoryPreparation = directoryPreparation;
 		DiscordIntegration = discordIntegration;
 		SkyrimDirectoryBrowserViewModel = new SkyrimDirectoryBrowserViewModel()
 		{
@@ -105,12 +107,18 @@ public partial class SettingsViewModel : BaseActivatableViewModel
 	private async Task SaveSettings()
 	{
 		var skyrimDirectory = SkyrimDirectoryBrowserViewModel.SelectedDirectory;
-		var appDataDirectory = AppDataDirectoryBrowserViewModel.SelectedDirectory!;
+		var appDataDirectory = AppDataDirectoryBrowserViewModel.SelectedDirectory;
 		var fileStoragePeriod = FileStoragePeriod;
 		var partialFileStoragePeriod = PartialFileStoragePeriod;
 		var language = Language;
 		var maxDownloadSpeedBytesPerSecond =
 			(long)Math.Round(Math.Max(0, MaxDownloadSpeedMegabytesPerSecond) * BytesPerMegabyte);
+		if (_directoryPreparation.PrepareChosenDirectories(skyrimDirectory, appDataDirectory)
+		    is not DirectoryPreparationResult.Success)
+		{
+			return;
+		}
+
 		await _settingsService.ModifySettings(settings =>
 		{
 			settings.App.SkyrimDirectory = skyrimDirectory;

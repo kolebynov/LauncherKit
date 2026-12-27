@@ -149,6 +149,11 @@
 	<data name="DirectoryInvalidPath" xml:space="preserve"><value>Невалидный путь</value></data>
 	<data name="DirectoryConflict" xml:space="preserve"><value>Папка не должна совпадать с другой выбранной папкой или пересекаться с ней</value></data>
 	<data name="DirectorySkyrimCharacters" xml:space="preserve"><value>Путь до Skyrim может содержать только символы латинского алфавита, цифры, пробел и символы []{},</value></data>
+	<data name="DirectoryUnavailableTitle" xml:space="preserve"><value>Нет доступа для записи в папки</value></data>
+	<data name="DirectoryUnavailableMessage" xml:space="preserve"><value>Не удалось создать или открыть папки:
+{0}
+
+Выберите доступную для записи папку, например в профиле пользователя.</value></data>
 	<data name="ComponentModOptionDescription" xml:space="preserve"><value>Установить {0}</value></data>
   <data name="SetupUnsupportedVersion" xml:space="preserve"><value>Обнаружена неподдерживаемая версия Skyrim {0}.
 

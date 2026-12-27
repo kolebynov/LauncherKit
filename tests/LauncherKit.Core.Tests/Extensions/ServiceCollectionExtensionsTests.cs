@@ -124,11 +124,11 @@ public sealed class ServiceCollectionExtensionsTests
 		});
 	}
 	[Test]
-	public void AddLauncherKitCore_InvalidIdentity_ThrowsBeforeRegisteringServices()
+	public void AddLauncherKitCore_NullIdentity_ThrowsBeforeRegisteringServices()
 	{
 		var services = new ServiceCollection();
 		var configuration = new ConfigurationBuilder().Build();
-		Assert.That(() => services.AddLauncherKitCore(configuration, ProductTestSupport.CreateProduct(skyrimDataDirectoryName: "")), Throws.ArgumentException);
+		Assert.That(() => services.AddLauncherKitCore(configuration, null!), Throws.ArgumentNullException);
 		Assert.That(services, Is.Empty);
 	}
 
@@ -168,6 +168,284 @@ public sealed class ServiceCollectionExtensionsTests
 			});
 		}
 		Assert.That(File.Exists(Path.Combine(temp.Path, ".ExampleLauncher", "other-local.db")), Is.False);
+	}
+
+	[Test]
+	public void AddLauncherKitCore_UnusableDirectories_MonitorResolutionClearsSettingsAndCachesPreparedValue()
+	{
+		// Arrange
+		var skyrimDirectory = Path.Combine("C:", "Program Files", "Game", "Skyrim");
+		var appDataDirectory = Path.Combine("D:", "LauncherData");
+		var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+		{
+			["App:SkyrimDirectory"] = skyrimDirectory,
+			["App:AppDataDirectory"] = appDataDirectory,
+		}).Build();
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.GetFullPath(It.IsAny<string>(), Environment.CurrentDirectory))
+			.Returns((string path, string _) => path);
+		fileSystem.Setup(x => x.EnsureDirectoryExists(skyrimDirectory, It.IsAny<bool>()))
+			.Throws(new UnauthorizedAccessException("denied"));
+		fileSystem.Setup(x => x.EnsureDirectoryExists(appDataDirectory, It.IsAny<bool>()))
+			.Throws(new UnauthorizedAccessException("denied"));
+		var services = new ServiceCollection();
+		services.AddLogging();
+		services.AddSingleton(fileSystem.Object);
+		services.AddLauncherKitCore(configuration, ProductTestSupport.CreateProduct());
+		using var provider = services.BuildServiceProvider();
+		var monitor = provider.GetRequiredService<IOptionsMonitor<AppSettings>>();
+
+		// Act
+		var first = monitor.CurrentValue;
+		var second = monitor.CurrentValue;
+
+		// Assert
+		var failures = new[]
+		{
+			new DirectoryFailure(DirectorySetting.SkyrimDirectory, skyrimDirectory),
+			new DirectoryFailure(DirectorySetting.AppDataDirectory, appDataDirectory),
+		};
+		Assert.Multiple(() =>
+		{
+			Assert.That(first, Is.SameAs(second));
+			Assert.That(first.SkyrimDirectory, Is.Null);
+			Assert.That(first.AppDataDirectory, Is.Null);
+			Assert.That(provider.GetRequiredService<IDirectoryPreparationService>().StartupFailures,
+				Is.EqualTo(failures));
+		});
+		fileSystem.Verify(x => x.EnsureDirectoryExists(skyrimDirectory, It.IsAny<bool>()), Times.Once);
+		fileSystem.Verify(x => x.EnsureDirectoryExists(appDataDirectory, It.IsAny<bool>()), Times.Once);
+	}
+
+	[Test]
+	public async Task AddLauncherKitCore_MonitorAndScopedSnapshots_PrepareDirectoriesIndependently()
+	{
+		// Arrange
+		var skyrimDirectory = Path.Combine("C:", "Games", "Skyrim");
+		var appDataDirectory = Path.Combine("D:", "LauncherData");
+		var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+		{
+			["App:SkyrimDirectory"] = "relative-skyrim",
+			["App:AppDataDirectory"] = appDataDirectory,
+		}).Build();
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.GetFullPath(It.IsAny<string>(), Environment.CurrentDirectory))
+			.Returns((string path, string _) => path == "relative-skyrim" ? skyrimDirectory : path);
+		var created = new List<string>();
+		fileSystem.Setup(x => x.EnsureDirectoryExists(It.IsAny<string>(), It.IsAny<bool>()))
+			.Callback<string, bool>((path, _) => created.Add(path));
+		var services = new ServiceCollection();
+		services.AddLogging();
+		services.AddSingleton(fileSystem.Object);
+		services.AddLauncherKitCore(configuration, ProductTestSupport.CreateProduct());
+		await using var provider = services.BuildServiceProvider();
+		var monitor = provider.GetRequiredService<IOptionsMonitor<AppSettings>>();
+
+		// Act
+		var monitorValue = monitor.CurrentValue;
+		var monitorAgain = monitor.CurrentValue;
+		await using var firstScope = provider.CreateAsyncScope();
+		var firstSnapshotAccessor = firstScope.ServiceProvider.GetRequiredService<IOptionsSnapshot<AppSettings>>();
+		var firstSnapshot = firstSnapshotAccessor.Value;
+		var firstSnapshotAgain = firstSnapshotAccessor.Value;
+		await using var secondScope = provider.CreateAsyncScope();
+		var secondSnapshot = secondScope.ServiceProvider.GetRequiredService<IOptionsSnapshot<AppSettings>>().Value;
+
+		// Assert
+		var expectedPreparation = new[]
+		{
+			skyrimDirectory,
+			Path.Combine(skyrimDirectory, ".ExampleLauncher"),
+			appDataDirectory,
+			Path.Combine(appDataDirectory, "Downloads"),
+			Path.Combine(appDataDirectory, "Temp"),
+		};
+		Assert.Multiple(() =>
+		{
+			Assert.That(monitorAgain, Is.SameAs(monitorValue));
+			Assert.That(firstSnapshotAgain, Is.SameAs(firstSnapshot));
+			Assert.That(firstSnapshot, Is.Not.SameAs(monitorValue));
+			Assert.That(secondSnapshot, Is.Not.SameAs(monitorValue));
+			Assert.That(secondSnapshot, Is.Not.SameAs(firstSnapshot));
+			Assert.That(firstSnapshot.SkyrimDirectory, Is.EqualTo(skyrimDirectory));
+			Assert.That(firstSnapshot.AppDataDirectory, Is.EqualTo(appDataDirectory));
+			Assert.That(secondSnapshot.SkyrimDirectory, Is.EqualTo(skyrimDirectory));
+			Assert.That(secondSnapshot.AppDataDirectory, Is.EqualTo(appDataDirectory));
+			Assert.That(created, Is.EqualTo(expectedPreparation
+				.Concat(expectedPreparation)
+				.Concat(expectedPreparation)));
+		});
+	}
+
+	[Test]
+	public async Task AddLauncherKitCore_ScopedSnapshotValidatesIndependentlyAfterMonitorPreparationSucceeds()
+	{
+		// Arrange
+		var skyrimDirectory = Path.Combine("C:", "Games", "Skyrim");
+		var appDataDirectory = Path.Combine("D:", "LauncherData");
+		var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+		{
+			["App:SkyrimDirectory"] = skyrimDirectory,
+			["App:AppDataDirectory"] = appDataDirectory,
+		}).Build();
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.GetFullPath(It.IsAny<string>(), Environment.CurrentDirectory))
+			.Returns((string path, string _) => path);
+		var preparationCalls = 0;
+		var failSkyrim = false;
+		fileSystem.Setup(x => x.EnsureDirectoryExists(It.IsAny<string>(), It.IsAny<bool>()))
+			.Callback<string, bool>((path, _) =>
+			{
+				preparationCalls++;
+				if (failSkyrim && path == skyrimDirectory)
+				{
+					throw new UnauthorizedAccessException("denied");
+				}
+			});
+		var services = new ServiceCollection();
+		services.AddLogging();
+		services.AddSingleton(fileSystem.Object);
+		services.AddLauncherKitCore(configuration, ProductTestSupport.CreateProduct());
+		await using var provider = services.BuildServiceProvider();
+		var monitor = provider.GetRequiredService<IOptionsMonitor<AppSettings>>();
+		var prepared = monitor.CurrentValue;
+		var callsAfterMonitor = preparationCalls;
+
+		// Act: the scope's snapshot runs post-configure again, after the monitor's preparation succeeded.
+		failSkyrim = true;
+		await using var scope = provider.CreateAsyncScope();
+		var snapshot = scope.ServiceProvider.GetRequiredService<IOptionsSnapshot<AppSettings>>().Value;
+
+		// Assert
+		var failures = new[] { new DirectoryFailure(DirectorySetting.SkyrimDirectory, skyrimDirectory) };
+		Assert.Multiple(() =>
+		{
+			Assert.That(callsAfterMonitor, Is.EqualTo(5));
+			Assert.That(preparationCalls, Is.EqualTo(callsAfterMonitor + 4));
+			Assert.That(snapshot, Is.Not.SameAs(prepared));
+			Assert.That(prepared.SkyrimDirectory, Is.EqualTo(skyrimDirectory));
+			Assert.That(prepared.AppDataDirectory, Is.EqualTo(appDataDirectory));
+			Assert.That(snapshot.SkyrimDirectory, Is.Null);
+			Assert.That(snapshot.AppDataDirectory, Is.EqualTo(appDataDirectory));
+			Assert.That(provider.GetRequiredService<IDirectoryPreparationService>().StartupFailures,
+				Is.EqualTo(failures));
+		});
+	}
+
+	[Test]
+	public async Task AddLauncherKitCore_ScopedSnapshotValidatesIndependentlyAfterMonitorPreparationFails()
+	{
+		// Arrange
+		var skyrimDirectory = Path.Combine("C:", "Games", "Skyrim");
+		var appDataDirectory = Path.Combine("D:", "LauncherData");
+		var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+		{
+			["App:SkyrimDirectory"] = skyrimDirectory,
+			["App:AppDataDirectory"] = appDataDirectory,
+		}).Build();
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.GetFullPath(It.IsAny<string>(), Environment.CurrentDirectory))
+			.Returns((string path, string _) => path);
+		var preparationCalls = 0;
+		var failSkyrim = true;
+		fileSystem.Setup(x => x.EnsureDirectoryExists(It.IsAny<string>(), It.IsAny<bool>()))
+			.Callback<string, bool>((path, _) =>
+			{
+				preparationCalls++;
+				if (failSkyrim && path == skyrimDirectory)
+				{
+					throw new UnauthorizedAccessException("denied");
+				}
+			});
+		var services = new ServiceCollection();
+		services.AddLogging();
+		services.AddSingleton(fileSystem.Object);
+		services.AddLauncherKitCore(configuration, ProductTestSupport.CreateProduct());
+		await using var provider = services.BuildServiceProvider();
+		var monitor = provider.GetRequiredService<IOptionsMonitor<AppSettings>>();
+		var prepared = monitor.CurrentValue;
+		var callsAfterMonitor = preparationCalls;
+
+		// Act: the scope's snapshot runs post-configure again, after the monitor's preparation failed.
+		failSkyrim = false;
+		await using var scope = provider.CreateAsyncScope();
+		var snapshot = scope.ServiceProvider.GetRequiredService<IOptionsSnapshot<AppSettings>>().Value;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(callsAfterMonitor, Is.EqualTo(4));
+			Assert.That(preparationCalls, Is.EqualTo(callsAfterMonitor + 5));
+			Assert.That(snapshot, Is.Not.SameAs(prepared));
+			Assert.That(prepared.SkyrimDirectory, Is.Null);
+			Assert.That(prepared.AppDataDirectory, Is.EqualTo(appDataDirectory));
+			Assert.That(snapshot.SkyrimDirectory, Is.EqualTo(skyrimDirectory));
+			Assert.That(snapshot.AppDataDirectory, Is.EqualTo(appDataDirectory));
+			Assert.That(provider.GetRequiredService<IDirectoryPreparationService>().StartupFailures, Is.Empty);
+		});
+	}
+
+	[Test]
+	public async Task AddLauncherKitCore_ExistingScopedSnapshot_KeepsValueWhenConfigurationChanges()
+	{
+		// Arrange
+		var firstSkyrim = Path.Combine("C:", "Games", "Skyrim");
+		var secondSkyrim = Path.Combine("E:", "Games", "Skyrim");
+		var appDataDirectory = Path.Combine("D:", "LauncherData");
+		var mutable = new MutableConfigurationProvider();
+		var configuration = (IConfigurationRoot)new ConfigurationBuilder()
+			.AddInMemoryCollection(new Dictionary<string, string?>
+			{
+				["App:SkyrimDirectory"] = firstSkyrim,
+				["App:AppDataDirectory"] = appDataDirectory,
+			})
+			.Add(new MutableConfigurationSource(mutable))
+			.Build();
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		fileSystem.Setup(x => x.GetFullPath(It.IsAny<string>(), Environment.CurrentDirectory))
+			.Returns((string path, string _) => path);
+		fileSystem.Setup(x => x.EnsureDirectoryExists(It.IsAny<string>(), It.IsAny<bool>()));
+		var services = new ServiceCollection();
+		services.AddLogging();
+		services.AddSingleton(fileSystem.Object);
+		services.AddLauncherKitCore(configuration, ProductTestSupport.CreateProduct());
+		await using var provider = services.BuildServiceProvider();
+		var monitor = provider.GetRequiredService<IOptionsMonitor<AppSettings>>();
+		var initialMonitor = monitor.CurrentValue;
+		await using var firstScope = provider.CreateAsyncScope();
+		var firstSnapshotAccessor = firstScope.ServiceProvider.GetRequiredService<IOptionsSnapshot<AppSettings>>();
+		var firstSnapshot = firstSnapshotAccessor.Value;
+
+		// Act: configuration changes while the first scope's snapshot is already resolved.
+		mutable.SetValue("App:SkyrimDirectory", secondSkyrim);
+		configuration.Reload();
+		var changedMonitor = monitor.CurrentValue;
+		var firstSnapshotAfterChange = firstSnapshotAccessor.Value;
+		await using var secondScope = provider.CreateAsyncScope();
+		var secondSnapshot = secondScope.ServiceProvider.GetRequiredService<IOptionsSnapshot<AppSettings>>().Value;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(initialMonitor.SkyrimDirectory, Is.EqualTo(firstSkyrim));
+			Assert.That(changedMonitor.SkyrimDirectory, Is.EqualTo(secondSkyrim));
+			Assert.That(changedMonitor, Is.Not.SameAs(initialMonitor));
+			Assert.That(firstSnapshotAfterChange, Is.SameAs(firstSnapshot));
+			Assert.That(firstSnapshot.SkyrimDirectory, Is.EqualTo(firstSkyrim));
+			Assert.That(secondSnapshot.SkyrimDirectory, Is.EqualTo(secondSkyrim));
+			Assert.That(secondSnapshot, Is.Not.SameAs(changedMonitor));
+		});
+		fileSystem.Verify(
+			x => x.EnsureDirectoryExists(Path.Combine(firstSkyrim, ".ExampleLauncher"), It.IsAny<bool>()),
+			Times.Exactly(2));
+		fileSystem.Verify(
+			x => x.EnsureDirectoryExists(Path.Combine(secondSkyrim, ".ExampleLauncher"), It.IsAny<bool>()),
+			Times.Exactly(2));
 	}
 
 	[Test]
@@ -330,6 +608,16 @@ public sealed class ServiceCollectionExtensionsTests
 	}
 
 	private sealed class OtherService;
+
+	private sealed class MutableConfigurationSource(MutableConfigurationProvider provider) : IConfigurationSource
+	{
+		public IConfigurationProvider Build(IConfigurationBuilder builder) => provider;
+	}
+
+	private sealed class MutableConfigurationProvider : ConfigurationProvider
+	{
+		public void SetValue(string key, string? value) => Data[key] = value;
+	}
 
 	private class BaseService;
 

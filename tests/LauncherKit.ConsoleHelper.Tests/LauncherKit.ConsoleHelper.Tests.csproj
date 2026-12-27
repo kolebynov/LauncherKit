@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<ItemGroup>
+		<ProjectReference Include="..\..\src\LauncherKit.ConsoleHelper\LauncherKit.ConsoleHelper.csproj"/>
+	</ItemGroup>
+</Project>

@@ -148,6 +148,11 @@
 	<data name="DirectoryInvalidPath" xml:space="preserve"><value>Invalid path</value></data>
 	<data name="DirectoryConflict" xml:space="preserve"><value>The directory must not overlap another selected directory</value></data>
 	<data name="DirectorySkyrimCharacters" xml:space="preserve"><value>The Skyrim path may contain only Latin letters, digits, spaces and []{},</value></data>
+	<data name="DirectoryUnavailableTitle" xml:space="preserve"><value>Folders are not writable</value></data>
+	<data name="DirectoryUnavailableMessage" xml:space="preserve"><value>The following folders could not be created or accessed:
+{0}
+
+Choose a writable location, such as a folder in your user profile.</value></data>
 	<data name="ComponentModOptionDescription" xml:space="preserve"><value>Install {0}</value></data>
   <data name="SetupUnsupportedVersion" xml:space="preserve"><value>Unsupported Skyrim version {0} was detected.
 

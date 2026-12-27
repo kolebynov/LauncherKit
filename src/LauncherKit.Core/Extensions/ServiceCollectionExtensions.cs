@@ -40,7 +40,6 @@ public static class ServiceCollectionExtensions
 		LauncherProductOptions product)
 	{
 		ArgumentNullException.ThrowIfNull(product);
-		product.Validate();
 		services.AddSingleton<IOptions<LauncherProductOptions>>(Options.Create(product));
 		services.TryAddSingleton(configuration);
 		services.AddDbContexts();
@@ -98,20 +97,8 @@ public static class ServiceCollectionExtensions
 			.Validate(s => s.RedirectPort is > IPEndPoint.MinPort and <= IPEndPoint.MaxPort,
 				"Discord:RedirectPort must be a TCP port");
 		services.AddOptions<AppSettings>()
-			.PostConfigure<IConfiguration, IFileSystemUtils, IOptions<LauncherProductOptions>>((opt, c, fileSystemUtils, product) =>
-			{
-				if (!string.IsNullOrEmpty(opt.SkyrimDirectory))
-				{
-					opt.SkyrimDirectory = fileSystemUtils.GetFullPath(opt.SkyrimDirectory, Environment.CurrentDirectory);
-					fileSystemUtils.EnsureDirectoryExists(opt.SkyrimDirectory);
-				}
-
-				var skyrimAppDataDirectory = opt.GetSkyrimAppDataDirectory(product.Value);
-				if (!string.IsNullOrEmpty(skyrimAppDataDirectory))
-				{
-					fileSystemUtils.EnsureDirectoryExists(skyrimAppDataDirectory);
-				}
-			});
+			.PostConfigure<IDirectoryPreparationService>((opt, directoryPreparation) =>
+				directoryPreparation.PrepareConfiguredDirectories(opt));
 
 		if (OperatingSystem.IsWindows())
 		{
@@ -146,6 +133,7 @@ public static class ServiceCollectionExtensions
 		services.TryAddSingleton<IAppLogsCollector, AppLogsCollector>();
 		services.TryAddSingleton<IAppVersionProvider, AppVersionProvider>();
 		services.TryAddSingleton<IDiskSpaceChecker, DiskSpaceChecker>();
+		services.TryAddSingleton<IDirectoryPreparationService, DirectoryPreparationService>();
 		services.TryAddSingleton<IDownloadServerFallback, DownloadServerFallback>();
 		services.TryAddSingleton<IDownloadRateLimiter, DownloadRateLimiter>();
 		services.TryAddSingleton<IFeedProvider, FeedProvider>();

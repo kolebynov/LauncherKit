@@ -147,6 +147,8 @@ public sealed class DesktopStrings
 	public const string DirectoryInvalidPath = nameof(DirectoryInvalidPath);
 	public const string DirectoryConflict = nameof(DirectoryConflict);
 	public const string DirectorySkyrimCharacters = nameof(DirectorySkyrimCharacters);
+	public const string DirectoryUnavailableTitle = nameof(DirectoryUnavailableTitle);
+	public const string DirectoryUnavailableMessage = nameof(DirectoryUnavailableMessage);
 	public const string ComponentModOptionDescription = nameof(ComponentModOptionDescription);
 	public const string SetupUnsupportedVersion = nameof(SetupUnsupportedVersion);
 }

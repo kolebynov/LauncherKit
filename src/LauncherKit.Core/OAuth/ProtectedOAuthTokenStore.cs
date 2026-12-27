@@ -15,7 +15,6 @@ internal sealed class ProtectedOAuthTokenStore : IOAuthTokenStore
 
 	public ProtectedOAuthTokenStore(IGlobalKeyValueStorage storage, IOptions<LauncherProductOptions> product)
 	{
-		product.Value.Validate();
 		_storage = storage;
 		_entropy = Encoding.UTF8.GetBytes(product.Value.OAuthTokenEntropy);
 	}

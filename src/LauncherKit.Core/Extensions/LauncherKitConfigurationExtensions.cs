@@ -10,7 +10,6 @@ public static class LauncherKitConfigurationExtensions
 		LauncherProductOptions product)
 	{
 		ArgumentNullException.ThrowIfNull(product);
-		product.Validate();
 		configuration.SetBasePath(basePath);
 		configuration.AddJsonFile("appsettings.json", false, true);
 		configuration.AddJsonFile(LauncherConstants.SettingsOverrideFileName, true, true);

@@ -68,7 +68,7 @@ static async Task HandleFileHash()
 
 static async Task HandleTestDownload(CancellationToken cancellationToken)
 {
-	var appBuilder = new AppBuilder(new LauncherProductOptions
+	var appBuilder = new AppBuilder(new LauncherProductOptions.Builder
 	{
 		SkyrimDataDirectoryName = ".LauncherDownloadHelper",
 		LocalDatabaseFileName = "helper-installation.db",
@@ -84,7 +84,7 @@ static async Task HandleTestDownload(CancellationToken cancellationToken)
 		RequiredSkyrimVersion = "1.5.97.0",
 		RegistryKey = @"HKEY_CURRENT_USER\Software\LauncherKit\DownloadHelper",
 		Version = "1.0.0",
-	});
+	}.Build());
 	// The feed to download from comes from the environment, e.g. LAUNCHER_DOWNLOAD_HELPER_Feed__FeedPath=feedV12.json,
 	// LAUNCHER_DOWNLOAD_HELPER_Urls__Feed__MainUrl and the optional LAUNCHER_DOWNLOAD_HELPER_Urls__Feed__ProxyUrl.
 	var configuration = appBuilder.Configuration;
@@ -108,6 +108,19 @@ static async Task HandleTestDownload(CancellationToken cancellationToken)
 	using var app = appBuilder.Build();
 	app.Initialize();
 	var sp = app.ServiceProvider;
+	var unavailablePaths = TestDownloadStorage.GetUnavailablePaths(
+		sp.GetRequiredService<IDirectoryPreparationService>());
+	if (unavailablePaths.Count > 0)
+	{
+		Console.WriteLine("Cannot test download: required storage directories are unavailable:");
+		foreach (var path in unavailablePaths)
+		{
+			Console.WriteLine(path);
+		}
+
+		return;
+	}
+
 	var feedSourceFactory = sp.GetRequiredService<IFeedFileSourceFactory>();
 	var downloader = sp.GetRequiredService<IFileSourceDownloader>();
 	var fileStorage = sp.GetRequiredService<IFileStorageService>();
@@ -139,6 +152,16 @@ static async Task HandleTestDownload(CancellationToken cancellationToken)
 
 	await fileStorage.Complete("Skyrim.7z", null, cancellationToken);
 	Console.WriteLine("Download finished");
+}
+
+internal static class TestDownloadStorage
+{
+	public static IReadOnlyList<string> GetUnavailablePaths(IDirectoryPreparationService directoryPreparation) =>
+		directoryPreparation.StartupFailures
+			.Where(failure => failure.Setting == DirectorySetting.AppDataDirectory)
+			.Select(failure => failure.Path)
+			.Distinct()
+			.ToArray();
 }
 
 // The helper is never installed: like a launcher run from its build output, its root is its working directory's parent.

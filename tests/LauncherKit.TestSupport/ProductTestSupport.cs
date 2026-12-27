@@ -9,22 +9,41 @@ public static class ProductTestSupport
 		string localDatabaseFileName = "example-local.db",
 		string oauthTokenEntropy = "ExampleLauncher.OAuthToken",
 		string environmentVariablePrefix = "EXAMPLE_LAUNCHER_",
-		string modOrganizerDirectoryName = "Example MO") => new()
+		string modOrganizerDirectoryName = "Example MO") =>
+		CreateBuilder(skyrimDataDirectoryName, localDatabaseFileName, oauthTokenEntropy, environmentVariablePrefix,
+			modOrganizerDirectoryName,
+			modpackVersionFile: Path.Combine("Example MO", "mods", "Example", "version.txt")).Build();
+
+	public static LauncherProductOptions.Builder CreateBuilder(
+		string skyrimDataDirectoryName = ".ExampleLauncher",
+		string localDatabaseFileName = "example-local.db",
+		string oauthTokenEntropy = "ExampleLauncher.OAuthToken",
+		string environmentVariablePrefix = "EXAMPLE_LAUNCHER_",
+		string modOrganizerDirectoryName = "Example MO",
+		string appExecutableName = "ExampleLauncher.exe",
+		string displayName = "Example Modpack",
+		string userAgentProduct = "ExampleLauncher",
+		string modpackProfileName = "Example",
+		string modpackVersionFile = "Example MO/mods/Example/version.txt",
+		string userModsSeparator = "USER MODS",
+		string requiredSkyrimVersion = "1.5.97.0",
+		string registryKey = @"HKEY_CURRENT_USER\Software\Example\Example Launcher",
+		string version = "1.0.0") => new()
 	{
 		SkyrimDataDirectoryName = skyrimDataDirectoryName,
 		LocalDatabaseFileName = localDatabaseFileName,
 		OAuthTokenEntropy = oauthTokenEntropy,
 		EnvironmentVariablePrefix = environmentVariablePrefix,
-		AppExecutableName = "ExampleLauncher.exe",
-		DisplayName = "Example Modpack",
-		UserAgentProduct = "ExampleLauncher",
+		AppExecutableName = appExecutableName,
+		DisplayName = displayName,
+		UserAgentProduct = userAgentProduct,
 		ModOrganizerDirectoryName = modOrganizerDirectoryName,
-		ModpackProfileName = "Example",
-		ModpackVersionFile = Path.Combine("Example MO", "mods", "Example", "version.txt"),
-		UserModsSeparator = "USER MODS",
-		RequiredSkyrimVersion = "1.5.97.0",
-		RegistryKey = @"HKEY_CURRENT_USER\Software\Example\Example Launcher",
-		Version = "1.0.0",
+		ModpackProfileName = modpackProfileName,
+		ModpackVersionFile = modpackVersionFile,
+		UserModsSeparator = userModsSeparator,
+		RequiredSkyrimVersion = requiredSkyrimVersion,
+		RegistryKey = registryKey,
+		Version = version,
 	};
 
 	public static AutoMocker CreateMocker(MockBehavior behavior = MockBehavior.Strict)

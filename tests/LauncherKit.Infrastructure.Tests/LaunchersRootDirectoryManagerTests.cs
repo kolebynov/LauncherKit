@@ -60,12 +60,12 @@ public sealed class LaunchersRootDirectoryManagerTests
 	}
 
 	[Test]
-	public void Constructor_InvalidIdentity_ThrowsBeforeAccessingRoot()
+	public void Constructor_NullProduct_ThrowsBeforeAccessingRoot()
 	{
 		var mocker = ProductTestSupport.CreateMocker();
-		mocker.Use(ProductTestSupport.CreateProduct(localDatabaseFileName: ""));
 
-		Assert.That(() => CreateSut(mocker, true), Throws.ArgumentException);
+		Assert.That(() => new TestRootDirectoryManager(true, mocker.Get<IFileSystemUtils>(),
+			mocker.Get<IRegistryManager>(), null!), Throws.ArgumentNullException);
 		mocker.GetMock<IFileSystemUtils>().VerifyNoOtherCalls();
 		mocker.GetMock<IRegistryManager>().VerifyNoOtherCalls();
 	}

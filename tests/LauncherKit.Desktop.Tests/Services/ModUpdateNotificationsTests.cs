@@ -31,18 +31,18 @@ public sealed class ModUpdateNotificationsTests
 		SetupState(mocker, current, ModInstallState.Installed(isUpdateAvailable: false, isUninstallSupported: true));
 		SetupState(mocker, notInstalled, ModInstallState.NotInstalled);
 		SetupState(mocker, voices, ModInstallState.Installed(isUpdateAvailable: true, isUninstallSupported: true));
-		var shown = CaptureShown(mocker);
+		var capture = Capture(mocker);
 		using var sut = mocker.CreateInstance<ModUpdateNotifications>();
 
 		await sut.Start();
 
-		Assert.That(shown, Has.Count.EqualTo(1));
+		Assert.That(capture.Shown, Has.Count.EqualTo(1));
 		Assert.Multiple(() =>
 		{
-			Assert.That(shown[0].Type, Is.EqualTo(NotificationType.Information));
-			Assert.That(shown[0].Title, Is.EqualTo(Title));
-			Assert.That(shown[0].Message, Is.EqualTo("Графика\nVoices"));
-			Assert.That(shown[0].IsInProgress, Is.False);
+			Assert.That(capture.Shown[0].Type, Is.EqualTo(NotificationType.Information));
+			Assert.That(capture.Shown[0].Title, Is.EqualTo(Title));
+			Assert.That(capture.Shown[0].Message, Is.EqualTo("Графика\nVoices"));
+			Assert.That(capture.Shown[0].IsInProgress, Is.False);
 		});
 	}
 
@@ -80,13 +80,13 @@ public sealed class ModUpdateNotificationsTests
 		var mod = CreateMod("Mod");
 		SetupFeed(mocker, mod);
 		SetupState(mocker, mod, ModInstallState.Installed(isUpdateAvailable: true, isUninstallSupported: false));
-		var shown = CaptureShown(mocker);
+		var capture = Capture(mocker);
 		using var sut = mocker.CreateInstance<ModUpdateNotifications>();
 
 		await sut.Start();
 		await sut.Start();
 
-		Assert.That(shown, Has.Count.EqualTo(1));
+		Assert.That(capture.Shown, Has.Count.EqualTo(1));
 		mocker.GetMock<IFeedProvider>().Verify(x => x.GetModFeedDatas(It.IsAny<CancellationToken>()), Times.Once);
 	}
 
@@ -123,24 +123,92 @@ public sealed class ModUpdateNotificationsTests
 		await check;
 
 		mocker.GetMock<INotificationService>().Verify(x => x.Show(It.IsAny<AppNotification>()), Times.Never);
+		mocker.GetMock<INotificationService>().Verify(x => x.Close(It.IsAny<AppNotification>()), Times.Never);
 	}
 
 	[Test]
-	public async Task Dispose_BeforeQueuedNotificationRuns_DropsNotification()
+	public async Task Dispose_FeedCompletesAfterDispose_DoesNotSubmitNotification()
 	{
 		var mocker = CreateMocker();
-		var dispatcher = new QueuedUiDispatcher();
-		mocker.Use<IUiDispatcher>(dispatcher);
+		var loadStarted = new TaskCompletionSource();
+		var finish = new TaskCompletionSource<IReadOnlyList<ModFeedData>>();
+		mocker.GetMock<IFeedProvider>().Setup(x => x.GetModFeedDatas(It.IsAny<CancellationToken>()))
+			.Returns(async () =>
+			{
+				loadStarted.SetResult();
+				return await finish.Task;
+			});
+		var mod = CreateMod("Mod");
+		SetupState(mocker, mod, ModInstallState.Installed(isUpdateAvailable: true, isUninstallSupported: false));
+		var capture = Capture(mocker);
+		var sut = mocker.CreateInstance<ModUpdateNotifications>();
+		var check = sut.Start();
+		await loadStarted.Task;
+
+		sut.Dispose();
+		finish.SetResult([mod]);
+		await check;
+
+		Assert.That(capture.Shown, Is.Empty);
+		Assert.That(capture.Closed, Is.Empty);
+	}
+
+	[Test]
+	public async Task Dispose_AfterNotificationSubmitted_ClosesSameInstanceAfterShow()
+	{
+		var mocker = CreateMocker();
 		var mod = CreateMod("Mod");
 		SetupFeed(mocker, mod);
 		SetupState(mocker, mod, ModInstallState.Installed(isUpdateAvailable: true, isUninstallSupported: false));
+		var capture = Capture(mocker);
 		var sut = mocker.CreateInstance<ModUpdateNotifications>();
 		await sut.Start();
 
 		sut.Dispose();
-		dispatcher.Drain();
 
-		mocker.GetMock<INotificationService>().Verify(x => x.Show(It.IsAny<AppNotification>()), Times.Never);
+		Assert.Multiple(() =>
+		{
+			Assert.That(capture.Order, Is.EqualTo(new[] { "show", "close" }));
+			Assert.That(capture.Shown, Has.Count.EqualTo(1));
+			Assert.That(capture.Closed, Has.Count.EqualTo(1));
+			Assert.That(capture.Closed[0], Is.SameAs(capture.Shown[0]));
+		});
+	}
+
+	[Test]
+	public async Task Dispose_BeforeDispatcherDrains_ClosesPendingNotification()
+	{
+		var mocker = CreateMocker();
+		var dispatcher = new QueuedUiDispatcher();
+		using var opened = new CancellationTokenSource();
+		mocker.GetMock<IAvaloniaApplicationLifetime>().SetupGet(x => x.MainWindowOpened).Returns(opened.Token);
+		var managerResolved = false;
+		var notificationService = new NotificationService(dispatcher,
+			mocker.GetMock<IAvaloniaApplicationLifetime>().Object, () =>
+			{
+				managerResolved = true;
+				return null!;
+			});
+		mocker.Use<INotificationService>(notificationService);
+		var mod = CreateMod("Mod");
+		SetupFeed(mocker, mod);
+		SetupState(mocker, mod, ModInstallState.Installed(isUpdateAvailable: true, isUninstallSupported: false));
+		try
+		{
+			var sut = mocker.CreateInstance<ModUpdateNotifications>();
+			await sut.Start();
+
+			// The scope is disposed before the UI drains the submitted show; the window opens afterwards.
+			sut.Dispose();
+			opened.Cancel();
+			dispatcher.Drain();
+
+			Assert.That(managerResolved, Is.False);
+		}
+		finally
+		{
+			notificationService.Dispose();
+		}
 	}
 
 	[Test]
@@ -159,7 +227,6 @@ public sealed class ModUpdateNotificationsTests
 	private static AutoMocker CreateMocker(bool modpackInstalled = true)
 	{
 		var mocker = new AutoMocker(MockBehavior.Strict);
-		mocker.Use<IUiDispatcher>(ImmediateUiDispatcher.Instance);
 		mocker.Use<ILogger<ModUpdateNotifications>>(NullLogger<ModUpdateNotifications>.Instance);
 		mocker.GetMock<IModpackVersionProvider>().SetupGet(x => x.InstalledModpackVersion)
 			.Returns(modpackInstalled ? new NuGetVersion(3, 3, 0) : null);
@@ -185,10 +252,29 @@ public sealed class ModUpdateNotificationsTests
 	private static void SetupState(AutoMocker mocker, ModFeedData mod, ModInstallState state) =>
 		mocker.GetMock<IInstallationService>().Setup(x => x.GetModInstallState(mod)).Returns(state);
 
-	private static List<AppNotification> CaptureShown(AutoMocker mocker)
+	private static NotificationCapture Capture(AutoMocker mocker)
 	{
-		var shown = new List<AppNotification>();
-		mocker.GetMock<INotificationService>().Setup(x => x.Show(It.IsAny<AppNotification>())).Callback(shown.Add);
-		return shown;
+		var capture = new NotificationCapture();
+		var notifications = mocker.GetMock<INotificationService>();
+		notifications.Setup(x => x.Show(It.IsAny<AppNotification>()))
+			.Callback<AppNotification>(notification =>
+			{
+				capture.Order.Add("show");
+				capture.Shown.Add(notification);
+			});
+		notifications.Setup(x => x.Close(It.IsAny<AppNotification>()))
+			.Callback<AppNotification>(notification =>
+			{
+				capture.Order.Add("close");
+				capture.Closed.Add(notification);
+			});
+		return capture;
+	}
+
+	private sealed class NotificationCapture
+	{
+		public List<string> Order { get; } = [];
+		public List<AppNotification> Shown { get; } = [];
+		public List<AppNotification> Closed { get; } = [];
 	}
 }

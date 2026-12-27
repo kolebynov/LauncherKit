@@ -24,7 +24,6 @@ public abstract class LaunchersRootDirectoryManager : ILaunchersRootDirectoryMan
 		LauncherProductOptions product)
 	{
 		ArgumentNullException.ThrowIfNull(product);
-		product.Validate();
 		_useCurrentDirectory = useCurrentDirectory;
 		FileSystemUtils = fileSystemUtils;
 		_registryManager = registryManager;

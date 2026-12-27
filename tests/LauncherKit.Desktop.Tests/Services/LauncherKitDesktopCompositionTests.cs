@@ -1,3 +1,4 @@
+using Avalonia.Controls.Notifications;
 using Microsoft.Extensions.DependencyInjection;
 using LauncherKit.Desktop.Services;
 using LauncherKit.Desktop.ViewModels;
@@ -51,6 +52,31 @@ public sealed class LauncherKitDesktopCompositionTests
 
 		// Act
 		provider.GetRequiredService<INotificationService>();
+
+		// Assert
+		Assert.That(providerResolved, Is.False);
+	}
+
+	[Test]
+	public void NotificationService_ShowBeforeMainWindowOpens_QueuesWithoutResolvingProvider()
+	{
+		// Arrange
+		var dispatcher = new QueuedUiDispatcher();
+		var services = new ServiceCollection();
+		services.AddSingleton<IUiDispatcher>(dispatcher);
+		services.AddLauncherKitDesktop(applicationLifetime: null);
+		var providerResolved = false;
+		services.AddSingleton<INotificationManagerProvider>(_ =>
+		{
+			providerResolved = true;
+			return null!;
+		});
+		using var provider = services.BuildServiceProvider();
+		var notifications = provider.GetRequiredService<INotificationService>();
+
+		// Act
+		notifications.Show(new AppNotification { Type = NotificationType.Information, Title = "Queued" });
+		dispatcher.Drain();
 
 		// Assert
 		Assert.That(providerResolved, Is.False);

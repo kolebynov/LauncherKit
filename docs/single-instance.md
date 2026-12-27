@@ -4,7 +4,7 @@
 
 ## Owner election
 
-`LauncherKitProgram.Run<TApp>(args, LauncherProductOptions)` validates the product options, captures the working directory and decides ownership before anything else: no `console.log`, logging or services exist yet.
+`LauncherKitProgram.Run<TApp>(args, LauncherProductOptions)` takes already-built, complete product options, captures the working directory and decides ownership before anything else: no `console.log`, logging or services exist yet.
 
 - The product is identified by `LauncherProductOptions.RegistryKey`, never by path, version or display name. The key is normalized like the .NET registry APIs open it (repeated `\` after the first character collapse, a trailing `\` goes, spaces stay significant), upper-cased (case-insensitive) and hashed with SHA-256. The mutex and pipe name is `LauncherKit-{digest}-{user SID}-{session id}`, so installed, copied, debugged or sandboxed copies of the same product share it.
 - The launch that acquires the named `Mutex` (created with `CurrentUserOnly` and `CurrentSessionOnly`) becomes the owner and runs the application. An abandoned mutex (previous owner crashed) counts as acquired. The owner releases it on the same thread after the application exits.

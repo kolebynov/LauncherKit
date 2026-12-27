@@ -17,7 +17,6 @@ public sealed class AppBuilder
 	public AppBuilder(LauncherProductOptions product)
 	{
 		ArgumentNullException.ThrowIfNull(product);
-		product.Validate();
 		Product = product;
 	}
 
