@@ -12,7 +12,6 @@ public static class ServiceCollectionExtensions
 	public static IServiceCollection AddFeedEditor(this IServiceCollection services, IConfiguration configuration,
 		LauncherProductOptions? product = null)
 	{
-		product?.Validate();
 		var productFacts = product is null ? (ProductGuidanceFacts?)null : ProductGuidanceFacts.From(product);
 		var guidance = new FeedGuidance(productFacts);
 		services.AddOptions<R2Settings>()

@@ -7,8 +7,9 @@ namespace LauncherKit.ProductIdentity.Generator;
 
 /// <summary>
 /// Emits <c>ProductIdentity</c> (one constant per identity value and <c>CreateOptions()</c> building
-/// <c>LauncherProductOptions</c>) from the consumer's <c>Launcher*</c> MSBuild properties and the SDK's <c>Version</c>,
-/// which <c>LauncherKit.Product.props</c> makes visible to the compiler. A missing or blank property fails the build.
+/// <c>LauncherProductOptions</c> through its builder's <c>Build()</c>) from the consumer's <c>Launcher*</c> MSBuild
+/// properties and the SDK's <c>Version</c>, which <c>LauncherKit.Product.props</c> makes visible to the compiler. A
+/// missing or blank property fails the build.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ProductIdentityGenerator : IIncrementalGenerator
@@ -100,11 +101,12 @@ public sealed class ProductIdentityGenerator : IIncrementalGenerator
 
 		source
 			.AppendLine()
-			.AppendLine("\tpublic static global::LauncherKit.Infrastructure.LauncherProductOptions CreateOptions() => new()")
-			.AppendLine("\t{");
+			.AppendLine("\tpublic static global::LauncherKit.Infrastructure.LauncherProductOptions CreateOptions() =>")
+			.AppendLine("\t\tnew global::LauncherKit.Infrastructure.LauncherProductOptions.Builder")
+			.AppendLine("\t\t{");
 		foreach (var (name, _) in values)
 		{
-			source.Append("\t\t").Append(name).Append(" = ").Append(name);
+			source.Append("\t\t\t").Append(name).Append(" = ").Append(name);
 			// Written with '/' in MSBuild; the launcher combines it with OS paths.
 			if (name == ModpackVersionFile)
 			{
@@ -114,7 +116,7 @@ public sealed class ProductIdentityGenerator : IIncrementalGenerator
 			source.AppendLine(",");
 		}
 
-		source.AppendLine("\t};").AppendLine("}");
+		source.AppendLine("\t\t}.Build();").AppendLine("}");
 		return (source.ToString(), string.Empty);
 	}
 

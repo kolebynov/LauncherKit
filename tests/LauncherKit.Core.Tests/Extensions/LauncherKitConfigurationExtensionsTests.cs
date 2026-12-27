@@ -69,13 +69,12 @@ public sealed class LauncherKitConfigurationExtensionsTests
 	}
 
 	[Test]
-	public void Configuration_InvalidIdentity_ThrowsBeforeLoadingFiles()
+	public void Configuration_NullIdentity_ThrowsBeforeLoadingFiles()
 	{
 		using var temp = new TempDirectory();
 		using var configuration = new ConfigurationManager();
 		var originalSources = configuration.Sources.ToArray();
-		Assert.That(() => configuration.AddLauncherKitConfiguration(temp.Path, ProductTestSupport.CreateProduct(skyrimDataDirectoryName: "")),
-			Throws.ArgumentException);
+		Assert.That(() => configuration.AddLauncherKitConfiguration(temp.Path, null!), Throws.ArgumentNullException);
 		Assert.That(configuration.Sources, Is.EqualTo(originalSources));
 	}
 }

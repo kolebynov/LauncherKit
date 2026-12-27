@@ -22,7 +22,6 @@ public static class LauncherKitProgram
 	/// <returns>The application's exit code; always 0 for a second launch, whether or not the owner was reached.</returns>
 	public static int Run<TApp>(string[] args, LauncherProductOptions product) where TApp : LauncherKitApp, new()
 	{
-		product.Validate();
 		AppContext.SetSwitch("System.Net.SocketsHttpHandler.Http3Support", false);
 
 		var workingDirectory = Directory.GetCurrentDirectory();

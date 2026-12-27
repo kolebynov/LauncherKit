@@ -4,7 +4,8 @@ namespace LauncherKit.Desktop.Services;
 
 /// <summary>
 /// Supplies the manager <see cref="INotificationService"/> shows toasts in, typically the main window's. Registered by
-/// the consumer; it is resolved on the first notification, so creating the service does not create the window.
+/// the consumer; it is resolved once, on the first toast delivered after the main window opened, so creating the
+/// service does not create the window.
 /// </summary>
 public interface INotificationManagerProvider
 {

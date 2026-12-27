@@ -55,6 +55,7 @@ public partial class SkyrimDirectorySetupStepViewModel : DirectorySetupStepViewM
 {
 	private readonly FirstSetupContext _context;
 	private readonly ISkyrimInstallationChecker _installationChecker;
+	private readonly IDirectoryPreparationService _directoryPreparation;
 	private readonly Version _requiredVersion;
 
 	/// <summary>Set when the chosen installation has another version; the step then stays.</summary>
@@ -62,7 +63,8 @@ public partial class SkyrimDirectorySetupStepViewModel : DirectorySetupStepViewM
 	public partial SetupError? Error { get; private set; }
 
 	public SkyrimDirectorySetupStepViewModel(FirstSetupContext context, ISkyrimDirectoryFinder finder,
-		ISkyrimInstallationChecker installationChecker, LauncherProductOptions product, IUiDispatcher dispatcher)
+		ISkyrimInstallationChecker installationChecker, LauncherProductOptions product,
+		IDirectoryPreparationService directoryPreparation, IUiDispatcher dispatcher)
 		: base(new SkyrimDirectoryBrowserViewModel(installationChecker)
 		{
 			ConflictingDirectoryError = DirectoryConflictErrors.SkyrimDirectory,
@@ -72,6 +74,7 @@ public partial class SkyrimDirectorySetupStepViewModel : DirectorySetupStepViewM
 	{
 		_context = context;
 		_installationChecker = installationChecker;
+		_directoryPreparation = directoryPreparation;
 		_requiredVersion = Version.Parse(product.RequiredSkyrimVersion);
 	}
 
@@ -91,6 +94,12 @@ public partial class SkyrimDirectorySetupStepViewModel : DirectorySetupStepViewM
 			return false;
 		}
 
+		if (_directoryPreparation.PrepareChosenDirectories(directory, null)
+		    is not DirectoryPreparationResult.Success)
+		{
+			return false;
+		}
+
 		_context.Settings.App.SkyrimDirectory = directory;
 		return true;
 	}
@@ -100,8 +109,10 @@ public partial class SkyrimDirectorySetupStepViewModel : DirectorySetupStepViewM
 public class AppDataDirectorySetupStepViewModel : DirectorySetupStepViewModel
 {
 	private readonly FirstSetupContext _context;
+	private readonly IDirectoryPreparationService _directoryPreparation;
 
-	public AppDataDirectorySetupStepViewModel(FirstSetupContext context, IUiDispatcher dispatcher)
+	public AppDataDirectorySetupStepViewModel(FirstSetupContext context,
+		IDirectoryPreparationService directoryPreparation, IUiDispatcher dispatcher)
 		: base(new DirectoryBrowserViewModel
 		{
 			ConflictingDirectoryError = DirectoryConflictErrors.AppDataDirectory,
@@ -110,6 +121,7 @@ public class AppDataDirectorySetupStepViewModel : DirectorySetupStepViewModel
 		}, dispatcher)
 	{
 		_context = context;
+		_directoryPreparation = directoryPreparation;
 	}
 
 	protected override void OnShown()
@@ -120,6 +132,12 @@ public class AppDataDirectorySetupStepViewModel : DirectorySetupStepViewModel
 
 	protected override bool TryApply(string directory)
 	{
+		if (_directoryPreparation.PrepareChosenDirectories(null, directory)
+		    is not DirectoryPreparationResult.Success)
+		{
+			return false;
+		}
+
 		_context.Settings.App.AppDataDirectory = directory;
 		return true;
 	}
@@ -170,25 +188,28 @@ public class AvailabilitySetupStepViewModel : SetupStepViewModel
 
 /// <summary>Offers the Skyrim directory step until a Skyrim directory is set.</summary>
 public sealed class SkyrimDirectorySetupStepProvider(ISkyrimDirectoryFinder finder,
-	ISkyrimInstallationChecker installationChecker, IOptions<LauncherProductOptions> product, IUiDispatcher dispatcher)
+	ISkyrimInstallationChecker installationChecker, IOptions<LauncherProductOptions> product,
+	IDirectoryPreparationService directoryPreparation, IUiDispatcher dispatcher)
 	: ISetupStepProvider
 {
 	public int Order => SetupStepOrder.SkyrimDirectory;
 
 	public IEnumerable<SetupStepViewModel> CreateSteps(FirstSetupContext context) =>
 		string.IsNullOrEmpty(context.Settings.App.SkyrimDirectory)
-			? [new SkyrimDirectorySetupStepViewModel(context, finder, installationChecker, product.Value, dispatcher)]
+			? [new SkyrimDirectorySetupStepViewModel(context, finder, installationChecker, product.Value,
+				directoryPreparation, dispatcher)]
 			: [];
 }
 
 /// <summary>Offers the data directory step until a data directory is set.</summary>
-public sealed class AppDataDirectorySetupStepProvider(IUiDispatcher dispatcher) : ISetupStepProvider
+public sealed class AppDataDirectorySetupStepProvider(
+	IDirectoryPreparationService directoryPreparation, IUiDispatcher dispatcher) : ISetupStepProvider
 {
 	public int Order => SetupStepOrder.AppDataDirectory;
 
 	public IEnumerable<SetupStepViewModel> CreateSteps(FirstSetupContext context) =>
 		string.IsNullOrEmpty(context.Settings.App.AppDataDirectory)
-			? [new AppDataDirectorySetupStepViewModel(context, dispatcher)]
+			? [new AppDataDirectorySetupStepViewModel(context, directoryPreparation, dispatcher)]
 			: [];
 }
 

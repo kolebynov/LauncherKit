@@ -47,6 +47,47 @@ public sealed class SettingsViewModelTests
 		});
 		mocker.GetMock<ISettingsService>()
 			.Verify(x => x.ModifySettings(It.IsAny<Func<AllSettings, ValueTask>>()), Times.Once);
+		mocker.GetMock<IDirectoryPreparationService>()
+			.Verify(x => x.PrepareChosenDirectories(skyrim.Path, appData.Path), Times.Once);
+	}
+
+	[Test]
+	public async Task SaveSettings_UnusableDirectory_RejectsSaveAndKeepsUnsavedEditsAndPreviousSettings()
+	{
+		// Arrange
+		using var skyrim = new TempDirectory();
+		using var appData = new TempDirectory();
+		using var unusable = new TempDirectory();
+		var settings = new AllSettings
+		{
+			App = new AppSettings { SkyrimDirectory = skyrim.Path, AppDataDirectory = appData.Path, Language = "ru" },
+			Download = new DownloadSettings { FileStoragePeriod = FileStoragePeriod.Week },
+			Window = new WindowSettings(),
+		};
+		var mocker = CreateMocker();
+		mocker.GetMock<ISettingsService>().Setup(x => x.GetSettings()).Returns(settings);
+		mocker.GetMock<IDirectoryPreparationService>()
+			.Setup(x => x.PrepareChosenDirectories(skyrim.Path, unusable.Path))
+			.Returns(new DirectoryPreparationResult.Failed(
+				[new DirectoryFailure(DirectorySetting.AppDataDirectory, unusable.Path)]));
+		var sut = CreateSettings(mocker);
+		using var activation = await sut.Activator.Activate(CancellationToken.None);
+		sut.AppDataDirectoryBrowserViewModel.SelectedDirectory = unusable.Path;
+		sut.FileStoragePeriod = FileStoragePeriod.Month;
+
+		// Act
+		await sut.SaveSettingsCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(settings.App.AppDataDirectory, Is.EqualTo(appData.Path));
+			Assert.That(settings.Download.FileStoragePeriod, Is.EqualTo(FileStoragePeriod.Week));
+			Assert.That(sut.AppDataDirectoryBrowserViewModel.SelectedDirectory, Is.EqualTo(unusable.Path));
+			Assert.That(sut.HaveUnsavedChanges, Is.True);
+		});
+		mocker.GetMock<ISettingsService>()
+			.Verify(x => x.ModifySettings(It.IsAny<Func<AllSettings, ValueTask>>()), Times.Never);
 	}
 
 	[Test]
@@ -229,20 +270,23 @@ public sealed class SettingsViewModelTests
 	[Test]
 	public void Constructor_DiscordNotConfigured_AllowsMissingIntegration()
 	{
-		var service = new Mock<ISettingsService>(MockBehavior.Strict);
-		var dispatcher = new Mock<IUiDispatcher>(MockBehavior.Strict);
-		dispatcher.Setup(x => x.Post(It.IsAny<Action>())).Callback<Action>(action => action());
-		var sut = new SettingsViewModel(service.Object, dispatcher.Object);
+		var mocker = CreateMocker();
+		var sut = new SettingsViewModel(mocker.Get<ISettingsService>(), mocker.Get<IUiDispatcher>(),
+			mocker.Get<IDirectoryPreparationService>());
 		Assert.That(sut.DiscordIntegration, Is.Null);
 	}
 
 	private static SettingsViewModel CreateSettings(AutoMocker mocker) =>
-		new(mocker.Get<ISettingsService>(), mocker.Get<IUiDispatcher>());
+		new(mocker.Get<ISettingsService>(), mocker.Get<IUiDispatcher>(),
+			mocker.Get<IDirectoryPreparationService>());
 
 	private static AutoMocker CreateMocker()
 	{
 		var mocker = new AutoMocker(MockBehavior.Strict);
 		mocker.GetMock<IUiDispatcher>().Setup(x => x.Post(It.IsAny<Action>())).Callback<Action>(action => action());
+		mocker.GetMock<IDirectoryPreparationService>()
+			.Setup(x => x.PrepareChosenDirectories(It.IsAny<string?>(), It.IsAny<string?>()))
+			.Returns(DirectoryPreparationResult.Success.Instance);
 		return mocker;
 	}
 }

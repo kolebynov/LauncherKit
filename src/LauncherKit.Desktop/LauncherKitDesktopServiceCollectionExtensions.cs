@@ -67,6 +67,7 @@ public static class LauncherKitDesktopServiceCollectionExtensions
 		services.TryAddScoped<ModCategoriesViewModel>();
 		services.TryAddScoped<SettingsViewModel>(sp => new SettingsViewModel(
 			sp.GetRequiredService<ISettingsService>(), sp.GetRequiredService<IUiDispatcher>(),
+			sp.GetRequiredService<IDirectoryPreparationService>(),
 			string.IsNullOrWhiteSpace(sp.GetRequiredService<IConfiguration>()["Discord:ClientId"])
 				? null : sp.GetRequiredService<DiscordIntegrationViewModel>()));
 		services.TryAddScoped<ModpackChangelogViewModel>();
@@ -96,6 +97,7 @@ public static class LauncherKitDesktopServiceCollectionExtensions
 		});
 		services.AddConfiguredScopeInitializer<TaskbarProgressInitializer>();
 		services.AddGlobalInitializer<FeedLoadNotificationsInitializer>();
+		services.AddGlobalInitializer<DirectoryNotificationsInitializer>();
 		if (applicationLifetime != null)
 		{
 			services.TryAddSingleton<IAvaloniaApplicationLifetime>(
@@ -115,6 +117,8 @@ public static class LauncherKitDesktopServiceCollectionExtensions
 			sp.GetRequiredService<IAvaloniaApplicationLifetime>(), TaskbarList.Create,
 			sp.GetRequiredService<ILogger<TaskbarProgressSink>>()));
 		services.TryAddSingleton<INotificationService>(sp => new NotificationService(
+			sp.GetRequiredService<IUiDispatcher>(),
+			sp.GetRequiredService<IAvaloniaApplicationLifetime>(),
 			sp.GetRequiredService<IServiceProviderIsService>().IsService(typeof(INotificationManagerProvider))
 				? () => sp.GetRequiredService<INotificationManagerProvider>().NotificationManager
 				: null));

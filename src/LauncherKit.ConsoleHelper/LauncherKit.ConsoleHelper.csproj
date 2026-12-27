@@ -16,4 +16,8 @@
 		<ProjectReference Include="..\LauncherKit.Core\LauncherKit.Core.csproj"/>
 	</ItemGroup>
 
+	<ItemGroup>
+		<InternalsVisibleTo Include="LauncherKit.ConsoleHelper.Tests"/>
+	</ItemGroup>
+
 </Project>

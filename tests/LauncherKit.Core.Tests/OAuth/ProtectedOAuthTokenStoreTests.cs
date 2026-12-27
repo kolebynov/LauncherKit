@@ -87,15 +87,4 @@ public sealed class ProtectedOAuthTokenStoreTests
 		Assert.That(() => secondStore.Get("Discord"), Throws.InstanceOf<CryptographicException>());
 		Assert.That(firstStore.Get("Discord"), Is.EqualTo(token));
 	}
-
-	[Test]
-	public void InvalidIdentity_ThrowsBeforeAccessingTokenStorage()
-	{
-		var mocker = ProductTestSupport.CreateMocker();
-		var storage = mocker.GetMock<IGlobalKeyValueStorage>();
-		OptionsStubs.Options(mocker, ProductTestSupport.CreateProduct(skyrimDataDirectoryName: ""));
-		Assert.That(() => mocker.CreateInstance<ProtectedOAuthTokenStore>(enablePrivate: true),
-			Throws.Exception.Matches<Exception>(error => error?.GetBaseException() is ArgumentException));
-		storage.VerifyNoOtherCalls();
-	}
 }
