@@ -1,3 +1,4 @@
+using LauncherKit.Core.Choices;
 using LauncherKit.Core.Feed.Install;
 using LauncherKit.Core.Feed.Mods;
 
@@ -110,6 +111,16 @@ public static class FeedValidator
 		{
 			throw new InvalidDataException($"Component '{component.Id}' must have at most one default option.");
 		}
+
+		foreach (var option in options)
+		{
+			if (option.Description is { } description &&
+			    description.Values.Any(value => string.IsNullOrWhiteSpace(value)))
+			{
+				throw new InvalidDataException(
+					$"Component '{component.Id}' option descriptions must not contain blank translations.");
+			}
+		}
 	}
 
 	/// <summary>
@@ -146,6 +157,14 @@ public static class FeedValidator
 				throw new InvalidDataException("A choice action must have pages, each with options.");
 			}
 
+			if (choices.Steps.Any(step =>
+				step.SelectionMode is ChoiceSelectionMode.ExactlyOne or ChoiceSelectionMode.AtMostOne &&
+				step.Options.Count(option => option.IsRequired) > 1))
+			{
+				throw new InvalidDataException(
+					"Choice options in a single-choice step can have at most one required option.");
+			}
+
 			foreach (var option in choices.Steps.SelectMany(x => x.Options))
 			{
 				if (string.IsNullOrWhiteSpace(option.Id) || !ids.Add(option.Id))
@@ -179,6 +198,13 @@ public static class FeedValidator
 		{
 			yield return component.Title;
 			yield return component.Description;
+			foreach (var option in component.Options ?? [])
+			{
+				if (option.Description is { } optionDescription)
+				{
+					yield return optionDescription;
+				}
+			}
 		}
 
 		foreach (var category in feed.ModCategories)
@@ -198,10 +224,6 @@ public static class FeedValidator
 			}
 
 			yield return mod.DescriptionPath;
-			if (mod.OptionDescription is { } optionDescription)
-			{
-				yield return optionDescription;
-			}
 		}
 
 		foreach (var changelog in feed.ModpackChangelogs)

@@ -76,6 +76,8 @@ public sealed class ModpackComponentChoices
 			option.InstallTask == null ? null : option.Downloads.Sum(getDownloadSize)),
 		IsSelectedByDefault = isSelectedByDefault,
 		UnavailableReason = option.InstallTask == null ? ChoiceText.UnavailableModNotUpdated.Instance : (ChoiceText?)null,
+		FeedMarkdownPath = option.FeedMarkdownPath,
+		ScreenshotPaths = option.ScreenshotPaths,
 	};
 
 	private static ChoiceOption CreateNoneOption(bool isSelectedByDefault) => new()

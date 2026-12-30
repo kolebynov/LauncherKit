@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using LauncherKit.Core.Models;
 using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
 using LauncherKit.Core.Utils;
@@ -19,7 +20,7 @@ public sealed class SevenZipServiceTests
 		// Arrange
 		var mocker = CreateMocker();
 		var runner = mocker.GetMock<IProcessRunner>();
-		SetupListing(runner, "l \"archive.7z\"  -sccUTF-8", 1024);
+		SetupListing(runner, "l -slt \"archive.7z\"  -sccUTF-8", 1024);
 		SetupExtraction(runner, $"x \"archive.7z\" -o\"destination\" {ExtractSwitches}");
 		mocker.GetMock<IDiskSpaceChecker>().Setup(x => x.CheckAvailableDiskSpace("destination", 1024));
 		var sut = mocker.CreateInstance<SevenZipService>();
@@ -37,7 +38,7 @@ public sealed class SevenZipServiceTests
 		// Arrange
 		var mocker = CreateMocker();
 		var runner = mocker.GetMock<IProcessRunner>();
-		SetupListing(runner, "l \"archive.7z\"  -sccUTF-8", 1024);
+		SetupListing(runner, "l -slt \"archive.7z\"  -sccUTF-8", 1024);
 		SetupExtraction(runner, $"x \"archive.7z\" -o\"destination\" \"-x!version.txt\" {ExtractSwitches}");
 		mocker.GetMock<IDiskSpaceChecker>().Setup(x => x.CheckAvailableDiskSpace("destination", 1024));
 		var sut = mocker.CreateInstance<SevenZipService>();
@@ -57,9 +58,9 @@ public sealed class SevenZipServiceTests
 		// Arrange
 		var mocker = CreateMocker();
 		var runner = mocker.GetMock<IProcessRunner>();
-		SetupListing(runner, "l \"archive.7z\" \"FOMOD/ModuleConfig.xml\" -sccUTF-8", 1024);
+		SetupListing(runner, "l -slt -spd \"archive.7z\" \"FOMOD/ModuleConfig.xml\" -sccUTF-8", 1024);
 		SetupExtraction(runner,
-			$"{expectedCommand} \"archive.7z\" -o\"destination\" \"FOMOD/ModuleConfig.xml\" {ExtractSwitches}");
+			$"{expectedCommand} \"archive.7z\" -o\"destination\" -spd \"FOMOD/ModuleConfig.xml\" {ExtractSwitches}");
 		mocker.GetMock<IDiskSpaceChecker>().Setup(x => x.CheckAvailableDiskSpace("destination", 1024));
 		var sut = mocker.CreateInstance<SevenZipService>();
 
@@ -72,12 +73,50 @@ public sealed class SevenZipServiceTests
 	}
 
 	[Test]
+	public void ExtractEntriesFromArchive_NoEntries_RejectsBeforeListingOrExtraction()
+	{
+		// Arrange
+		var mocker = CreateMocker();
+		var sut = mocker.CreateInstance<SevenZipService>();
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.ExtractEntriesFromArchive([], "archive.7z", "destination", true, null,
+			CancellationToken.None), Throws.ArgumentException.With.Property("ParamName").EqualTo("entryPathsInArchive"));
+		mocker.VerifyAll();
+		mocker.GetMock<IProcessRunner>().VerifyNoOtherCalls();
+	}
+
+	[TestCase("")]
+	[TestCase("   ")]
+	[TestCase("*")]
+	[TestCase("Folder*")]
+	[TestCase("Folder?")]
+	[TestCase("-spd")]
+	[TestCase("@listfile")]
+	[TestCase("bad\"quote")]
+	[TestCase("/rooted")]
+	public void ExtractEntriesFromArchive_NonLiteralEntry_RejectsBeforeListingOrExtraction(string entryPath)
+	{
+		// Arrange
+		var mocker = CreateMocker();
+		var sut = mocker.CreateInstance<SevenZipService>();
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.ExtractEntriesFromArchive([entryPath], "archive.7z", "destination", true, null,
+			CancellationToken.None), Throws.ArgumentException.With.Property("ParamName").EqualTo("entryPathsInArchive"));
+		mocker.VerifyAll();
+		mocker.GetMock<IProcessRunner>().VerifyNoOtherCalls();
+	}
+
+	[Test]
 	public async Task ExtractArchive_ProgressFrames_ReportsIncreasingFractionsAndOneOnlyAfterSuccess()
 	{
 		// Arrange
 		var mocker = CreateMocker();
 		var runner = mocker.GetMock<IProcessRunner>();
-		SetupListing(runner, "l \"archive.7z\"  -sccUTF-8", 1024);
+		SetupListing(runner, "l -slt \"archive.7z\"  -sccUTF-8", 1024);
 		var reported = new List<double>();
 		var reportedBeforeExit = 0;
 		// The output 7-Zip redraws with carriage returns, split into lines as the process runner delivers them.
@@ -115,7 +154,7 @@ public sealed class SevenZipServiceTests
 		// Arrange
 		var mocker = CreateMocker();
 		var runner = mocker.GetMock<IProcessRunner>();
-		SetupListing(runner, "l \"archive.7z\"  -sccUTF-8", 1024);
+		SetupListing(runner, "l -slt \"archive.7z\"  -sccUTF-8", 1024);
 		runner.Setup(x => x.StartProcessAndAssertSuccess(
 				It.Is<ProcessStartInfo>(info => info.Arguments.StartsWith("x ", StringComparison.Ordinal)),
 				true, CancellationToken.None, It.IsAny<Action<string?>?>()))
@@ -197,19 +236,22 @@ public sealed class SevenZipServiceTests
 		mocker.GetMock<IProcessRunner>()
 			.Setup(x => x.StartProcessAndAssertSuccess(
 				It.Is<ProcessStartInfo>(info => info.FileName.EndsWith("7z.exe", StringComparison.Ordinal) &&
-					info.Arguments == "l \"archive.7z\" \"FOMOD/ModuleConfig.xml\" -sccUTF-8"),
+					info.Arguments == "l -slt -spd \"archive.7z\" \"FOMOD/ModuleConfig.xml\" -sccUTF-8"),
 				true,
 				CancellationToken.None,
 				It.IsAny<Action<string?>?>()))
 			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?>((_, _, _, output) =>
 			{
-				output!("------------------- ----- ------------ ------------  ------------------------");
+				output!("----------");
 				if (isListed)
 				{
-					output("2026-09-26 16:00:36 ....A            4            8  fomod\\ModuleConfig.xml");
+					output("Path = fomod\\ModuleConfig.xml");
+					output("Size = 4");
+					output("Folder = -");
+					output("Symbolic Link = ");
+					output("Hard Link = ");
+					output("");
 				}
-
-				output("------------------- ----- ------------ ------------  ------------------------");
 			})
 			.Returns(Task.CompletedTask);
 		var sut = mocker.CreateInstance<SevenZipService>();
@@ -219,6 +261,177 @@ public sealed class SevenZipServiceTests
 
 		// Assert
 		Assert.That(result, Is.EqualTo(isListed));
+	}
+
+	[Test]
+	public async Task ListArchiveEntries_Real7zAttributes_ReportsDirectoriesAndFiles()
+	{
+		var entries = await ListEntriesFromListing(
+			"----------",
+			"Path = Previews",
+			"Size = 0",
+			"Packed Size = 0",
+			"Attributes = D",
+			"",
+			"Path = Previews\\Alpha.png",
+			"Size = 46873",
+			"Packed Size = 46873",
+			"Attributes = A",
+			"");
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(entries, Has.Count.EqualTo(2));
+			Assert.That(entries[0], Is.EqualTo(new ArchiveEntry("Previews", 0, true, false)));
+			Assert.That(entries[1], Is.EqualTo(new ArchiveEntry("Previews\\Alpha.png", 46873, false, false)));
+		});
+	}
+
+	[Test]
+	public async Task ListArchiveEntries_RealZipAttributes_ReportsDirectoryAndPosixOrReparseLinks()
+	{
+		var entries = await ListEntriesFromListing(
+			"----------",
+			"Path = folder\\",
+			"Folder = +",
+			"Size = 0",
+			"Attributes = DvPUM 41A40000",
+			"",
+			"Path = folder\\link.png",
+			"Folder = -",
+			"Size = 8",
+			"Attributes =  lrwxrwxrwx",
+			"",
+			"Path = folder\\reparse.png",
+			"Folder = -",
+			"Size = 4",
+			"Attributes = L",
+			"");
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(entries, Has.Count.EqualTo(3));
+			Assert.That(entries[0].IsDirectory, Is.True);
+			Assert.That(entries[1].IsDirectory, Is.False);
+			Assert.That(entries[1].IsLink, Is.True);
+			Assert.That(entries[2].IsLink, Is.True);
+		});
+	}
+
+	[Test]
+	public async Task ListArchiveEntries_RealTarModes_ReportsDirectoryAndPosixLinkWithoutLinkFields()
+	{
+		var entries = await ListEntriesFromListing(
+			"----------",
+			"Path = folder",
+			"Folder = +",
+			"Size = 0",
+			"Mode = drwxr-xr-x",
+			"",
+			"Path = folder\\mode-link.png",
+			"Folder = -",
+			"Size = 8",
+			"Mode = lrwxr-xr-x",
+			"Symbolic Link = ",
+			"Hard Link = ",
+			"");
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(entries[0].IsDirectory, Is.True);
+			Assert.That(entries[1].IsDirectory, Is.False);
+			Assert.That(entries[1].IsLink, Is.True);
+		});
+	}
+
+	[Test]
+	public async Task ListArchiveEntries_FolderAndLinkFields_ReportsMetadata()
+	{
+		// Arrange
+		var mocker = CreateMocker();
+		mocker.GetMock<IProcessRunner>()
+			.Setup(x => x.StartProcessAndAssertSuccess(
+				It.Is<ProcessStartInfo>(info => info.FileName.EndsWith("7z.exe", StringComparison.Ordinal) &&
+					info.Arguments == "l -slt \"archive.7z\"  -sccUTF-8"),
+				true,
+				CancellationToken.None,
+				It.IsAny<Action<string?>?>()))
+			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?>((_, _, _, output) =>
+			{
+				output!("----------");
+				output("Path = folder");
+				output("Size = 0");
+				output("Folder = +");
+				output("Symbolic Link = ");
+				output("Hard Link = ");
+				output("");
+				output("Path = folder\\file.txt");
+				output("Size = 2");
+				output("Folder = -");
+				output("Symbolic Link = ");
+				output("Hard Link = ");
+				output("");
+				output("Path = folder\\symbolic.png");
+				output("Size = 8");
+				output("Folder = -");
+				output("Symbolic Link = file.txt");
+				output("Hard Link = ");
+				output("");
+				output("Path = folder\\hard.png");
+				output("Size = 4");
+				output("Folder = -");
+				output("Symbolic Link = ");
+				output("Hard Link = file.txt");
+			})
+			.Returns(Task.CompletedTask);
+		var sut = mocker.CreateInstance<SevenZipService>();
+		var entries = new List<ArchiveEntry>();
+
+		// Act
+		await foreach (var entry in sut.ListArchiveEntries("archive.7z", CancellationToken.None))
+		{
+			entries.Add(entry);
+		}
+
+		// Assert
+		mocker.VerifyAll();
+		Assert.Multiple(() =>
+		{
+			Assert.That(entries, Has.Count.EqualTo(4));
+			Assert.That(entries[0], Is.EqualTo(new ArchiveEntry("folder", 0, true, false)));
+			Assert.That(entries[1], Is.EqualTo(new ArchiveEntry("folder\\file.txt", 2, false, false)));
+			Assert.That(entries[2], Is.EqualTo(new ArchiveEntry("folder\\symbolic.png", 8, false, true)));
+			Assert.That(entries[3], Is.EqualTo(new ArchiveEntry("folder\\hard.png", 4, false, true)));
+		});
+	}
+
+	private static async Task<IReadOnlyList<ArchiveEntry>> ListEntriesFromListing(params string[] lines)
+	{
+		var mocker = CreateMocker();
+		mocker.GetMock<IProcessRunner>()
+			.Setup(x => x.StartProcessAndAssertSuccess(
+				It.Is<ProcessStartInfo>(info => info.FileName.EndsWith("7z.exe", StringComparison.Ordinal) &&
+					info.Arguments == "l -slt \"archive.7z\"  -sccUTF-8"),
+				true,
+				CancellationToken.None,
+				It.IsAny<Action<string?>?>()))
+			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?>((_, _, _, output) =>
+			{
+				foreach (var line in lines)
+				{
+					output!(line);
+				}
+			})
+			.Returns(Task.CompletedTask);
+		var sut = mocker.CreateInstance<SevenZipService>();
+		var entries = new List<ArchiveEntry>();
+		await foreach (var entry in sut.ListArchiveEntries("archive.7z", CancellationToken.None))
+		{
+			entries.Add(entry);
+		}
+
+		mocker.VerifyAll();
+		return entries;
 	}
 
 	private static AutoMocker CreateMocker()
@@ -242,13 +455,16 @@ public sealed class SevenZipServiceTests
 
 	private static void WriteListing(Action<string?> output, long extractedSize)
 	{
-		output("------------------- ----- ------------ ------------  ------------------------");
+		output("----------");
 		if (extractedSize > 0)
 		{
-			output($"2026-09-26 16:00:36 ....A {extractedSize,12} {extractedSize,12}  payload.bin");
+			output("Path = payload.bin");
+			output($"Size = {extractedSize}");
+			output("Folder = -");
+			output("Symbolic Link = ");
+			output("Hard Link = ");
+			output("");
 		}
-
-		output("------------------- ----- ------------ ------------  ------------------------");
 	}
 
 	private static void SetupListing(Mock<IProcessRunner> runner, string expectedArguments, long extractedSize)

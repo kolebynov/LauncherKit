@@ -15,6 +15,15 @@ public sealed class ChoiceOption
 
 	public required ChoiceText Description { get; init; }
 
+	/// <summary>A feed-relative Markdown document describing the option, shown on demand; <see langword="null"/> when none.</summary>
+	public string? FeedMarkdownPath { get; init; }
+
+	/// <summary>Feed-relative screenshot image paths shown on demand in display order; <see langword="null"/> when none.</summary>
+	public IReadOnlyList<string>? ScreenshotPaths { get; init; }
+
+	/// <summary>Encoded raster preview bytes for the option, shown on demand; <see langword="null"/> when none.</summary>
+	public ChoiceImage? Image { get; init; }
+
 	/// <summary>A required option is always selected and cannot be deselected. A required option cannot be unavailable.</summary>
 	public bool IsRequired
 	{

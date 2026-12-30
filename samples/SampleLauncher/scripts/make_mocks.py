@@ -3,7 +3,7 @@
     python scripts/make_mocks.py
 
 Writes:
-- feedV12.json: a minimal valid feed (English only) with the category the smoke flow expects on Home;
+- feedV13.json: a minimal valid feed (English only) with the category the smoke flow expects on Home;
 - Test.zip: the file the first setup's download server check reads;
 - Sample/sample-download.txt: the file the Home page's sample download fetches through the task queue. Its SHA-256 is
   compiled into src/SampleLauncher.App/SampleDownload.cs; this script fails when they differ.
@@ -63,7 +63,7 @@ def main() -> int:
               file=sys.stderr)
         return 1
     MOCK_DIR.mkdir(exist_ok=True)
-    (MOCK_DIR / 'feedV12.json').write_text(json.dumps(feed(), indent=2), encoding='utf-8')
+    (MOCK_DIR / 'feedV13.json').write_text(json.dumps(feed(), indent=2), encoding='utf-8')
     write_test_zip(MOCK_DIR / 'Test.zip')
     download = MOCK_DIR / SAMPLE_DOWNLOAD_PATH
     download.parent.mkdir(parents=True, exist_ok=True)

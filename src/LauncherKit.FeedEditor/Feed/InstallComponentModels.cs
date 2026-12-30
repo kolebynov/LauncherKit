@@ -62,6 +62,10 @@ public sealed class ModChoiceOptionModel : FeedEntity
 	/// <summary>Selected by default when installing modpack; at most one option of a component is.</summary>
 	[Description("Preselect this mod when available; otherwise the default is none.")]
 	public bool IsDefault { get; set; }
+
+	/// <summary>Shown in this option when installing modpack; null means none.</summary>
+	[Description("Short inline description shown in modpack installation choices.")]
+	public IReadOnlyDictionary<string, string>? Description { get; set; }
 }
 
 public sealed class PrerequisiteModel : FeedEntity

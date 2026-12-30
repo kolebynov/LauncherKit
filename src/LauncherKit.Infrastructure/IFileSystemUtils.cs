@@ -39,6 +39,9 @@ public interface IFileSystemUtils
 
 	Task<string> ReadAllText(string path, CancellationToken cancellationToken);
 
+	/// <summary>Reads a file asynchronously, failing with <see cref="InvalidDataException"/> when it exceeds <paramref name="maxLength"/> bytes.</summary>
+	Task<byte[]> ReadAllBytes(string path, int maxLength, CancellationToken cancellationToken);
+
 	IEnumerable<string> ReadLines(string path, Encoding? encoding = null);
 
 	void WriteAllText(string path, string contents);
@@ -54,6 +57,9 @@ public interface IFileSystemUtils
 	Task ModifyFileLines(string path, Func<string[], IEnumerable<string>> modifyFunc, CancellationToken cancellationToken);
 
 	long? GetFileSize(string path);
+
+	/// <summary>Whether the existing file or directory is a reparse point such as a symbolic link or junction.</summary>
+	bool IsReparsePoint(string path);
 
 	string GetFullPath(string path, string basePath);
 

@@ -17,7 +17,7 @@ public sealed class FeedValidatorTests
 	[TestCase("ModDescription")]
 	[TestCase("CategoryTitle")]
 	[TestCase("CategoryDescription")]
-	[TestCase("OptionDescription")]
+	[TestCase("ModChoiceOptionDescription")]
 	[TestCase("ModpackChangelog")]
 	[TestCase("LauncherChangelog")]
 	[TestCase("ChoicesTitle")]
@@ -129,6 +129,57 @@ public sealed class FeedValidatorTests
 		});
 	}
 
+	[TestCase(ChoiceSelectionMode.ExactlyOne)]
+	[TestCase(ChoiceSelectionMode.AtMostOne)]
+	public void Validate_TwoRequiredOptionsInSingleChoiceStep_RejectsFeed(ChoiceSelectionMode mode)
+	{
+		// Arrange
+		var feed = FeedWithTwoRequiredChoiceOptions(mode);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed),
+			Throws.TypeOf<InvalidDataException>().With.Message.Contains("required"));
+	}
+
+	[TestCase(ChoiceSelectionMode.Any)]
+	[TestCase(ChoiceSelectionMode.AtLeastOne)]
+	[TestCase(ChoiceSelectionMode.All)]
+	public void Validate_TwoRequiredOptionsInOtherChoiceModes_AcceptsFeed(ChoiceSelectionMode mode)
+	{
+		// Arrange
+		var feed = FeedWithTwoRequiredChoiceOptions(mode);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed), Throws.Nothing);
+	}
+
+	private static FeedData FeedWithTwoRequiredChoiceOptions(ChoiceSelectionMode mode) =>
+		FeedWithModSteps(new InstallStep
+		{
+			Actions =
+			[
+				new InstallAction.SelectChoices(new LocalizedText { ["ru"] = "Title" },
+				[
+					new InstallChoiceStep
+					{
+						Title = new LocalizedText { ["ru"] = "Page" },
+						SelectionMode = mode,
+						Options =
+						[
+							new InstallChoiceOption
+							{
+								Id = "a", Name = new LocalizedText { ["ru"] = "A" }, IsRequired = true,
+							},
+							new InstallChoiceOption
+							{
+								Id = "b", Name = new LocalizedText { ["ru"] = "B" }, IsRequired = true,
+							},
+						],
+					},
+				]),
+			],
+		});
+
 	[Test]
 	public void Validate_ModWithUnknownCategory_RejectsFeed()
 	{
@@ -184,6 +235,36 @@ public sealed class FeedValidatorTests
 			Assert.That(() => FeedValidator.Validate(twoDefaults), Throws.TypeOf<InvalidDataException>());
 			Assert.That(() => FeedValidator.Validate(empty), Throws.TypeOf<InvalidDataException>());
 		});
+	}
+
+	[TestCase("ru", "")]
+	[TestCase("ru", " ")]
+	[TestCase("ru", "\t")]
+	[TestCase("ru", "\r\n")]
+	[TestCase("en", "")]
+	[TestCase("en", " ")]
+	[TestCase("en", "\t")]
+	[TestCase("en", "\r\n")]
+	public void Validate_BlankModChoiceOptionDescriptionTranslation_RejectsFeed(string language, string value)
+	{
+		// Arrange
+		var description = new LocalizedText { ["ru"] = "Описание", ["en"] = "Description" };
+		description[language] = value;
+		var feed = CreateFeed("ru", "ModChoiceOptionDescription", description);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed), Throws.TypeOf<InvalidDataException>());
+	}
+
+	[Test]
+	public void Validate_NonBlankModChoiceOptionDescriptionTranslations_AcceptsFeed()
+	{
+		// Arrange
+		var description = new LocalizedText { ["ru"] = "Описание", ["en"] = "Description" };
+		var feed = CreateFeed("ru", "ModChoiceOptionDescription", description);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed), Throws.Nothing);
 	}
 
 	[Test]
@@ -353,14 +434,15 @@ public sealed class FeedValidatorTests
 			}],
 			InstallComponents = [new InstallComponent
 			{
-				Id = "graphics", Kind = InstallComponentKind.ModChoice, Options = [new ModChoiceOption { ModName = "Mod" }],
+				Id = "graphics", Kind = InstallComponentKind.ModChoice,
+				Options = [new ModChoiceOption { ModName = "Mod", Description = Text("ModChoiceOptionDescription") }],
 				Title = Text("ComponentTitle"), Description = Text("ComponentDescription"),
 				SupportedModpackVersion = VersionRange.Parse("[1.0.0,)"),
 			}],
 			Mods = [new ModFeedData
 			{
 				Name = "Mod", CategoryId = "mods", DisplayName = Text("ModDisplayName"), DescriptionPath = Text("ModDescription"),
-				OptionDescription = Text("OptionDescription"), LogoPath = "mod.png",
+				LogoPath = "mod.png",
 				Items =
 				[
 					new ModFeedItem

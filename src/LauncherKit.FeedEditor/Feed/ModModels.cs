@@ -44,9 +44,12 @@ public sealed class ModModel : FeedEntity
 	[Description("Mod description: bucket-relative Markdown path, not inline text.")]
 	public Dictionary<string, string> DescriptionPath { get; init => field = value ?? []; } = [];
 
-	/// <summary>Shown in the mod's option when installing modpack; null means none.</summary>
-	[Description("Short inline description shown in modpack installation choices.")]
-	public IReadOnlyDictionary<string, string>? OptionDescription { get; set; }
+	/// <summary>
+	/// Ordered bucket-relative PNG/JPEG paths shown on the mod page and in modpack choices; empty means none.
+	/// </summary>
+	[Description("Optional ordered bucket-relative PNG or JPEG screenshot keys shown on the mod page and in modpack choices. Every key must be a safe relative path without leading/trailing whitespace, control characters, backslashes, ? or #, absolute or network paths, dot segments or encoded separators; omit when empty.")]
+	[OmitWhenEmpty]
+	public List<string> ScreenshotPaths { get; init => field = value ?? []; } = [];
 
 	/// <summary>
 	/// No new versions will be released: the launcher hides the mod for modpack versions none of its versions supports

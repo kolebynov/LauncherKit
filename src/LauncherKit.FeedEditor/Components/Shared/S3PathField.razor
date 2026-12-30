@@ -13,7 +13,7 @@
 @inject IJSRuntime JS
 
 <MudAutocomplete T="string" Value="@Value" ValueChanged="OnValueChanged" Label="@Label" Required="@Required"
-				 Validation="@(Required ? FeedRules.Required : null)" HelperText="@HelperText" Clearable="@(!Required)"
+				 Validation="@(Validation ?? (Required ? FeedRules.Required : null))" HelperText="@HelperText" Clearable="@(!Required)"
 				 SearchFunc="Search" CoerceValue="true" MaxItems="MaxSuggestions" OpenOnFocus="true"
 				 Variant="Variant.Outlined" Margin="Margin.Dense" ReadOnly="@(_upload is not null)" AutoFocus="@AutoFocus">
 	<MoreItemsTemplate>
@@ -28,7 +28,7 @@
 		<MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Error" Class="flex-shrink-0" OnClick="@upload.Cancel">Отменить</MudButton>
 	</MudStack>
 }
-else if (!string.IsNullOrWhiteSpace(Value) && !Session.ObjectKeys.Contains(Value, StringComparer.Ordinal))
+else if (!string.IsNullOrWhiteSpace(Value) && ValidationError(Value) is null && !Session.ObjectKeys.Contains(Value, StringComparer.Ordinal))
 {
 	<MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mt-1">
 		<MudText Typo="Typo.caption" Color="Color.Warning">Файла нет в бакете.</MudText>
@@ -65,6 +65,10 @@ else if (!string.IsNullOrWhiteSpace(Value) && !Session.ObjectKeys.Contains(Value
 	[Parameter]
 	public bool Required { get; set; }
 
+	/// <summary>Optional path rule, also disabling the upload action while the typed key is invalid.</summary>
+	[Parameter]
+	public Func<string?, string?>? Validation { get; set; }
+
 	[Parameter]
 	public string? HelperText { get; set; }
 
@@ -94,6 +98,9 @@ else if (!string.IsNullOrWhiteSpace(Value) && !Session.ObjectKeys.Contains(Value
 		await ValueChanged.InvokeAsync(value);
 		await LookUpSha256Async(value);
 	}
+
+	private string? ValidationError(string? value) =>
+		(Validation ?? (Required ? FeedRules.Required : null))?.Invoke(value);
 
 	private async Task LookUpSha256Async(string key)
 	{

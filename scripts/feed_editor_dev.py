@@ -4,9 +4,10 @@ The fake bucket is an in-memory S3 subset served on localhost (editor, browser a
 GetObject, HeadObject, conditional writes, ListObjectsV2, multipart uploads and CORS preflights; signatures are
 not checked). Each run starts from the same data:
 
-- the feed under `feedV12.json` (--feed);
-- an object for every bucket path the feed names (downloads, logos, descriptions, changelogs) with small fixed content
-  and `x-amz-meta-checksum-sha256` metadata holding that content's SHA-256, so picking such a path fills its hash;
+- the feed under `feedV13.json` (--feed);
+- an object for every bucket path the feed names (downloads, logos, screenshots, descriptions, changelogs) with small
+  fixed content and `x-amz-meta-checksum-sha256` metadata holding that content's SHA-256, so picking such a path fills
+  its hash; images (PNG/JPEG) are valid 1×1 images with their image content type;
 - `Smoke/` objects for the other cases: `no-checksum.7z` (no metadata), `invalid-checksum.7z` (metadata that is not a
   SHA-256) and `uppercase-checksum.7z` (uppercase hex metadata).
 
@@ -16,6 +17,7 @@ e.g. for a feed editor started from an IDE with R2__ServiceUrl pointing at it.
 """
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -36,14 +38,19 @@ from xml.sax.saxutils import escape
 SCRIPT_DIR = Path(__file__).resolve().parent
 KIT_DIR = SCRIPT_DIR.parent
 EDITOR_PROJECT = KIT_DIR / 'src' / 'LauncherKit.FeedEditor'
-DEFAULT_FEED = KIT_DIR / 'tests' / 'LauncherKit.FeedEditor.Tests' / 'Fixtures' / 'feedV12.json'
-FEED_KEY = 'feedV12.json'
+DEFAULT_FEED = KIT_DIR / 'tests' / 'LauncherKit.FeedEditor.Tests' / 'Fixtures' / 'feedV13.json'
+FEED_KEY = 'feedV13.json'
 DEFAULT_EDITOR_PORT = 5090
 DEFAULT_R2_PORT = 5005
 DENIED_ACCESS_KEY = 'denied'
 CHECKSUM_METADATA = 'x-amz-meta-checksum-sha256'
 LIST_PAGE_SIZE = 1000
 S3_NAMESPACE = 'http://s3.amazonaws.com/doc/2006-03-01/'
+PNG_1X1 = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==')
+JPEG_1X1 = base64.b64decode(
+    '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAx'
+    'NDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAI'
+    'AQEAAD8AKp//2Q==')
 
 
 def main() -> int:
@@ -84,7 +91,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--bucket', required=True, help='consumer bucket name for the fake R2 service')
     parser.add_argument('--port', type=int, default=DEFAULT_EDITOR_PORT, help='feed editor port (default %(default)s)')
     parser.add_argument('--r2-port', type=int, default=DEFAULT_R2_PORT, help='fake R2 port (default %(default)s)')
-    parser.add_argument('--feed', type=Path, default=DEFAULT_FEED, help='V12 feed JSON (default: the editor V12 fixture)')
+    parser.add_argument('--feed', type=Path, default=DEFAULT_FEED, help='V13 feed JSON (default: the editor V13 fixture)')
     parser.add_argument('--no-editor', action='store_true', help='serve only the fake bucket')
     return parser.parse_args()
 
@@ -140,17 +147,22 @@ def seed_store(feed_path: Path, bucket: str) -> Store:
 
 
 def bucket_paths(feed: dict) -> set[str]:
-    """Every bucket-relative path the feed names: download S3Paths, logos, descriptions and changelogs."""
+    """Every bucket-relative path the feed names: download S3Paths, logos, screenshots, descriptions and changelogs."""
     paths: set[str] = set()
+
+    def add(item: object) -> None:
+        if isinstance(item, str):
+            paths.add(item)
+        elif isinstance(item, dict):
+            paths.update(path for path in item.values() if isinstance(path, str))
+        elif isinstance(item, list):
+            paths.update(path for path in item if isinstance(path, str))
 
     def walk(value: object) -> None:
         if isinstance(value, dict):
             for name, item in value.items():
-                if name in ('S3Path', 'LogoPath', 'DescriptionPath', 'ChangelogPath', 'Path'):
-                    if isinstance(item, str):
-                        paths.add(item)
-                    elif isinstance(item, dict):
-                        paths.update(path for path in item.values() if isinstance(path, str))
+                if name in ('S3Path', 'LogoPath', 'ScreenshotPaths', 'DescriptionPath', 'ChangelogPath', 'Path'):
+                    add(item)
                 else:
                     walk(item)
         elif isinstance(value, list):
@@ -162,8 +174,13 @@ def bucket_paths(feed: dict) -> set[str]:
 
 
 def fake_content(key: str) -> bytes:
+    suffix = key.rsplit('.', 1)[-1].lower()
     if key.endswith('.md'):
         return f'# {key}\n\nFake content served by feed_editor_dev.py.\n'.encode()
+    if suffix == 'png':
+        return PNG_1X1
+    if suffix in ('jpg', 'jpeg'):
+        return JPEG_1X1
     return f'Fake content of {key}\n'.encode()
 
 
@@ -171,7 +188,7 @@ def content_type_of(key: str) -> str:
     suffix = key.rsplit('.', 1)[-1].lower()
     return {
         'md': 'text/markdown', 'json': 'application/json', 'webp': 'image/webp', 'png': 'image/png',
-        '7z': 'application/x-7z-compressed', 'zip': 'application/zip',
+        'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', '7z': 'application/x-7z-compressed', 'zip': 'application/zip',
     }.get(suffix, 'application/octet-stream')
 
 

@@ -214,6 +214,12 @@ internal sealed class FeedGuidance
 			  relative links and images resolve against the feed root.
 			- A mod's `DescriptionPath`, a launcher's `ChangelogPath` and a modpack changelog's `Path` map languages
 			  to Markdown object keys, e.g. `{"en":"notes/en/2.0.md"}`. `LogoPath` is a single object key.
+			- A mod's optional `ScreenshotPaths` is an ordered array of bucket-relative PNG or JPEG object keys shown
+			  on the mod page and in modpack choices; omit it when empty. Every key must be a safe relative path:
+			  nonblank with no edge whitespace or control characters, no `\`, `?`, `#`, absolute/rooted/network
+			  paths, `.`/`..` segments or percent-encoded separators or traversal. Only the currently viewed image is
+			  requested under the feed server; missing, unsupported, oversized (over 8 MiB encoded) or broken images
+			  are shown unavailable and never reject the feed. Duplicate keys are allowed.
 			- `S3Path` is also relative to the bucket root, not to the feed file or Skyrim{{{pathNote}}}. Use distinct filenames for
 			  distinct downloads. When published bytes change, use a new basename (the last path segment). The launcher
 			  caches completed downloads by basename, so changing only the directory or `Hash` can reuse the old bytes.
@@ -222,7 +228,7 @@ internal sealed class FeedGuidance
 			  exactly 64 ASCII hex digits with no whitespace. The browser editor and launcher still accept legacy
 			  downloads without a hash, so use MCP only to repair such feeds by adding each real hash before saving.
 			  Never invent a hash, leave it blank or use an ETag; verify the existing asset independently.
-			  Non-download assets such as logos and Markdown paths are path-only and have no `Hash` or `Size` in the feed.
+			  Non-download assets such as logos, Markdown paths and screenshot paths are path-only and have no `Hash` or `Size` in the feed.
 
 			## Changelog Markdown
 
@@ -347,8 +353,9 @@ internal sealed class FeedGuidance
 		ascending `Order` (feed order breaks ties), then installed if selected in that order after the patches.
 		`Mod` offers install or skip and requires `DefaultChoice` (`{"$type":"Nothing"|"Install"|"NotInstall"}`,
 		where `Nothing` preselects neither option so the user must choose before continuing); `ModChoice` omits
-		`DefaultChoice` and offers one of its ordered options or none, with at most one default. Keep mods of an
-		exclusive category in a single component. Component IDs and category IDs are stable references;
+		`DefaultChoice` and offers one of its ordered options or none, with at most one default and an optional
+		localized `Description` per option (shown in that choice; describe the option, not the mod globally). Keep
+		mods of an exclusive category in a single component. Component IDs and category IDs are stable references;
 		`ModCategories` order and `Mods` order within each category control display, not installation priority.
 		""";
 }

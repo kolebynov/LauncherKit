@@ -483,9 +483,9 @@ public sealed class AppTaskProviderTests
 			SupportedModpackVersion = VersionRange.Parse("[2.0.0, 3.0.0)"),
 		};
 		AddMods(mocker,
-			CreateGraphPack("Lite", "4 GB", liteItem),
-			CreateGraphPack("Solo", "6 GB", soloItem),
-			CreateGraphPack("Full", "8 GB", oldItem));
+			CreateGraphPack("Lite", liteItem),
+			CreateGraphPack("Solo", soloItem),
+			CreateGraphPack("Full", oldItem));
 		var installAppTaskProvider = mocker.GetMock<IInstallAppTaskProvider>();
 		installAppTaskProvider
 			.Setup(x => x.CreateModInstallAppTask(It.Is<ModFeedData>(mod => mod.Name == "Lite"), liteItem.Version, CancellationToken.None))
@@ -559,6 +559,7 @@ public sealed class AppTaskProviderTests
 			Assert.That(offer!.Components.Select(x => x.Definition.Id), Is.EqualTo(new[] { "EnglishVoices", "GraphPack" }));
 			Assert.That(GraphPackOptions(offer!).Select(x => x.Name), Is.EqualTo(new[] { "Lite", "Solo", "Full" }));
 			Assert.That(GraphPackOptions(offer!).Select(x => x.OptionDescription), Is.EqualTo(new[] { "4 GB", "6 GB", "8 GB" }));
+			Assert.That(GraphPackOptions(offer!).Select(x => x.FeedMarkdownPath), Is.EqualTo(new[] { "Lite.md", "Solo.md", "Full.md" }));
 			Assert.That(GraphPackOptions(offer!).Select(x => x.InstallTask?.Id), Is.EqualTo(new[] { "Install_Lite", "Install_Solo", null }));
 			Assert.That(GraphPackOptions(offer!).Select(x => x.IsDefault), Is.EqualTo(new[] { true, false, false }));
 			Assert.That(GraphPackOptions(offer!).Select(x => x.Downloads), Is.EqualTo(new[]
@@ -569,6 +570,89 @@ public sealed class AppTaskProviderTests
 			}));
 			Assert.That(VoicesOption(offer!).InstallTask, Is.SameAs(voicesInstallTask));
 			Assert.That(VoicesOption(offer!).Downloads, Is.EqualTo(new[] { voicesItem.ArchiveDownloadInfo, voicesExtraDownload }));
+			Assert.That(VoicesOption(offer!).FeedMarkdownPath, Is.Null);
+		});
+	}
+
+	[Test]
+	[SetUICulture("en-US")]
+	public async Task CreateInstallModpackTask_ModChoiceOptions_ResolveEachModsLocalizedMarkdownPath()
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		SetupComponentFeed(mocker);
+		SetupInstallPatchDependencies(mocker);
+		var activeItem = new ModFeedItem
+		{
+			Version = NuGetVersion.Parse("2.0.0"),
+			ArchiveDownloadInfo = new DownloadInfo { S3Path = "active.7z" },
+			SupportedModpackVersion = VersionRange.Parse("[3.2.0, )"),
+		};
+		var disabledItem = new ModFeedItem
+		{
+			Version = NuGetVersion.Parse("1.0.0"),
+			ArchiveDownloadInfo = new DownloadInfo { S3Path = "disabled.7z" },
+			SupportedModpackVersion = VersionRange.Parse("[1.0.0, 2.0.0)"),
+		};
+		var displayName = new LocalizedText { ["ru"] = "Shared name", ["en"] = "Shared name" };
+		var active = new ModFeedData
+		{
+			Name = "Active", DisplayName = displayName, CategoryId = "graph-packs", LogoPath = "active.jpg",
+			DescriptionPath = new LocalizedText { ["ru"] = "Active.md", ["en"] = "Active.en.md" },
+			Items = [activeItem],
+		};
+		var disabled = new ModFeedData
+		{
+			Name = "Disabled", DisplayName = displayName, CategoryId = "graph-packs", LogoPath = "disabled.jpg",
+			DescriptionPath = new LocalizedText { ["ru"] = "Disabled.md" },
+			Items = [disabledItem],
+		};
+		AddMods(mocker, active, disabled);
+		mocker.GetMock<IFeedProvider>().Setup(x => x.GetInstallComponents(CancellationToken.None)).ReturnsAsync(
+		[
+			new InstallComponent
+			{
+				Id = "GraphPack", Kind = InstallComponentKind.ModChoice,
+				Options =
+				[
+					new ModChoiceOption { ModName = "Disabled", IsDefault = true, Description = new LocalizedText { ["ru"] = "Disabled hint" } },
+					new ModChoiceOption { ModName = "Active", Description = new LocalizedText { ["ru"] = "Active hint" } },
+				],
+				Title = new LocalizedText { ["ru"] = "Графпак" },
+				Description = new LocalizedText { ["ru"] = "Установить графпак?" },
+				SupportedModpackVersion = VersionRange.All, Order = 0,
+			},
+		]);
+		var activeTask = new AppTask("Install_Active", new AppTaskDescription.Custom("Active"), _ => [], [], null);
+		var installAppTaskProvider = mocker.GetMock<IInstallAppTaskProvider>();
+		installAppTaskProvider.Setup(x => x.CreateModInstallAppTask(active, activeItem.Version, CancellationToken.None))
+			.ReturnsAsync(activeTask);
+		ModpackComponentsOffer? offer = null;
+		mocker.GetMock<IMicroTasksFactory>()
+			.Setup(x => x.CreateSelectModpackComponentsMicroTask(It.IsAny<ModpackComponentsOffer>()))
+			.Callback<ModpackComponentsOffer>(x => offer = x)
+			.Returns(mocker.GetMock<IAppMicroTask>().Object);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+
+		// Act
+		var task = await sut.CreateInstallModpackTask(new ModpackFeedItem
+		{
+			InitialVersion = NuGetVersion.Parse("3.2.0"),
+			Version = NuGetVersion.Parse("3.2.0"),
+			DownloadInfo = new DownloadInfo { S3Path = "modpack.7z" },
+		}, [], CancellationToken.None);
+		var selectComponentsTask = task.Dependencies.Single().Dependencies.Single(x => x.Id == "SelectModpackComponents");
+		selectComponentsTask.MicroTasksProvider(CreateMicroTasksProviderContext(mocker));
+
+		// Assert
+		var options = GraphPackOptions(offer!);
+		Assert.Multiple(() =>
+		{
+			Assert.That(options.Select(x => x.Name), Is.EqualTo(new[] { "Shared name", "Shared name" }));
+			Assert.That(options.Select(x => x.OptionDescription), Is.EqualTo(new[] { "Disabled hint", "Active hint" }));
+			Assert.That(options.Select(x => x.InstallTask?.Id), Is.EqualTo(new object?[] { null, "Install_Active" }));
+			Assert.That(options.Select(x => x.FeedMarkdownPath), Is.EqualTo(new[] { "Disabled.md", "Active.en.md" }));
 		});
 	}
 
@@ -961,6 +1045,135 @@ public sealed class AppTaskProviderTests
 		});
 	}
 
+	[Test]
+	[SetUICulture("en-US")]
+	public async Task CreateInstallModpackTask_ModChoiceScreenshotPaths_InheritForSupportedAndDisabledRows()
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		SetupComponentFeed(mocker);
+		SetupInstallPatchDependencies(mocker);
+		var activeItem = new ModFeedItem
+		{
+			Version = NuGetVersion.Parse("2.0.0"),
+			ArchiveDownloadInfo = new DownloadInfo { S3Path = "active.7z" },
+			SupportedModpackVersion = VersionRange.Parse("[3.2.0, )"),
+		};
+		var disabledItem = new ModFeedItem
+		{
+			Version = NuGetVersion.Parse("1.0.0"),
+			ArchiveDownloadInfo = new DownloadInfo { S3Path = "disabled.7z" },
+			SupportedModpackVersion = VersionRange.Parse("[1.0.0, 2.0.0)"),
+		};
+		var disabledScreenshots = new[] { "Shots/Disabled1.png", "Shots/Disabled2.jpg" };
+		var activeScreenshots = new[] { "Shots/Active.png" };
+		var active = new ModFeedData
+		{
+			Name = "Active", CategoryId = "graph-packs", LogoPath = "active.jpg",
+			DescriptionPath = new LocalizedText { ["ru"] = "Active.md" }, ScreenshotPaths = activeScreenshots,
+			Items = [activeItem],
+		};
+		var disabled = new ModFeedData
+		{
+			Name = "Disabled", CategoryId = "graph-packs", LogoPath = "disabled.jpg",
+			DescriptionPath = new LocalizedText { ["ru"] = "Disabled.md" }, ScreenshotPaths = disabledScreenshots,
+			Items = [disabledItem],
+		};
+		AddMods(mocker, active, disabled);
+		mocker.GetMock<IFeedProvider>().Setup(x => x.GetInstallComponents(CancellationToken.None)).ReturnsAsync(
+		[
+			new InstallComponent
+			{
+				Id = "GraphPack", Kind = InstallComponentKind.ModChoice,
+				Options =
+				[
+					new ModChoiceOption { ModName = "Disabled", IsDefault = true },
+					new ModChoiceOption { ModName = "Active" },
+				],
+				Title = new LocalizedText { ["ru"] = "Графпак" },
+				Description = new LocalizedText { ["ru"] = "Установить графпак?" },
+				SupportedModpackVersion = VersionRange.All, Order = 0,
+			},
+		]);
+		var installAppTaskProvider = mocker.GetMock<IInstallAppTaskProvider>();
+		installAppTaskProvider.Setup(x => x.CreateModInstallAppTask(active, activeItem.Version, CancellationToken.None))
+			.ReturnsAsync(new AppTask("Install_Active", new AppTaskDescription.Custom("Active"), _ => [], [], null));
+		ModpackComponentsOffer? offer = null;
+		mocker.GetMock<IMicroTasksFactory>()
+			.Setup(x => x.CreateSelectModpackComponentsMicroTask(It.IsAny<ModpackComponentsOffer>()))
+			.Callback<ModpackComponentsOffer>(x => offer = x)
+			.Returns(mocker.GetMock<IAppMicroTask>().Object);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+
+		// Act
+		var task = await sut.CreateInstallModpackTask(new ModpackFeedItem
+		{
+			InitialVersion = NuGetVersion.Parse("3.2.0"),
+			Version = NuGetVersion.Parse("3.2.0"),
+			DownloadInfo = new DownloadInfo { S3Path = "modpack.7z" },
+		}, [], CancellationToken.None);
+		task.Dependencies.Single().Dependencies.Single(x => x.Id == "SelectModpackComponents")
+			.MicroTasksProvider(CreateMicroTasksProviderContext(mocker));
+
+		// Assert
+		var options = GraphPackOptions(offer!);
+		Assert.Multiple(() =>
+		{
+			Assert.That(options.Select(x => x.Name), Is.EqualTo(new[] { "Disabled", "Active" }));
+			Assert.That(options[0].ScreenshotPaths, Is.SameAs(disabledScreenshots));
+			Assert.That(options[1].ScreenshotPaths, Is.SameAs(activeScreenshots));
+			Assert.That(options[0].InstallTask, Is.Null);
+			Assert.That(options[1].InstallTask, Is.Not.Null);
+		});
+	}
+
+	[Test]
+	[SetUICulture("en-US")]
+	public async Task CreateInstallModpackTask_SingleModComponent_DoesNotInheritModScreenshotPaths()
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		SetupComponentFeed(mocker);
+		SetupInstallPatchDependencies(mocker);
+		var screenshots = new[] { "Shots/Voices.png" };
+		var item = CreateEnglishVoicesItem("1.0.0", "[3.0.0, )");
+		var voices = new ModFeedData
+		{
+			Name = "Voices", CategoryId = "mods", LogoPath = "voices.jpg",
+			DescriptionPath = new LocalizedText { ["ru"] = "voices.md" }, ScreenshotPaths = screenshots,
+			Items = [item],
+		};
+		AddMods(mocker, voices);
+		mocker.GetMock<IInstallAppTaskProvider>()
+			.Setup(x => x.CreateModInstallAppTask(voices, item.Version, CancellationToken.None))
+			.ReturnsAsync(new AppTask("Install_Voices", new AppTaskDescription.Custom("Voices"), _ => [], [], null));
+		ModpackComponentsOffer? offer = null;
+		mocker.GetMock<IMicroTasksFactory>()
+			.Setup(x => x.CreateSelectModpackComponentsMicroTask(It.IsAny<ModpackComponentsOffer>()))
+			.Callback<ModpackComponentsOffer>(x => offer = x)
+			.Returns(mocker.GetMock<IAppMicroTask>().Object);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+
+		// Act
+		var task = await sut.CreateInstallModpackTask(new ModpackFeedItem
+		{
+			InitialVersion = NuGetVersion.Parse("3.2.0"),
+			Version = NuGetVersion.Parse("3.2.0"),
+			DownloadInfo = new DownloadInfo { S3Path = "modpack.7z" },
+		}, [], CancellationToken.None);
+		task.Dependencies.Single().Dependencies.Single(x => x.Id == "SelectModpackComponents")
+			.MicroTasksProvider(CreateMicroTasksProviderContext(mocker));
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(VoicesOption(offer!).Name, Is.EqualTo("Английская озвучка"));
+			Assert.That(VoicesOption(offer!).ScreenshotPaths, Is.Null);
+		});
+	}
+
 	private static IReadOnlyList<ModComponentOption> GraphPackOptions(ModpackComponentsOffer offer) =>
 		offer.Components.SingleOrDefault(x => x.Definition.Kind == InstallComponentKind.ModChoice)?.Options ?? [];
 
@@ -994,9 +1207,11 @@ public sealed class AppTaskProviderTests
 				// Offered in this order whatever the feed's mod order; names missing from the feed are skipped.
 				Options =
 				[
-					new ModChoiceOption { ModName = "Lite", IsDefault = true }, new ModChoiceOption { ModName = "Solo" },
-					new ModChoiceOption { ModName = "Full" }, new ModChoiceOption { ModName = "Old" },
-					new ModChoiceOption { ModName = "Discontinued" }, new ModChoiceOption { ModName = "Updating" },
+					new ModChoiceOption { ModName = "Lite", IsDefault = true, Description = new LocalizedText { ["ru"] = "4 GB" } },
+					new ModChoiceOption { ModName = "Solo", Description = new LocalizedText { ["ru"] = "6 GB" } },
+					new ModChoiceOption { ModName = "Full", Description = new LocalizedText { ["ru"] = "8 GB" } },
+					new ModChoiceOption { ModName = "Old" }, new ModChoiceOption { ModName = "Discontinued" },
+					new ModChoiceOption { ModName = "Updating" },
 				],
 				Title = new LocalizedText { ["ru"] = "Графпак" },
 				Description = new LocalizedText { ["ru"] = "Установить графпак вместе со сборкой?" },
@@ -1013,20 +1228,19 @@ public sealed class AppTaskProviderTests
 		]);
 	}
 
-	private static ModFeedData CreateGraphPack(string name, string optionDescription, ModFeedItem item,
+	private static ModFeedData CreateGraphPack(string name, ModFeedItem item,
 		bool isDiscontinued = false) => new()
 	{
 		Name = name,
 		CategoryId = "graph-packs",
 		LogoPath = $"{name}.jpg",
 		DescriptionPath = new LocalizedText { ["ru"] = $"{name}.md" },
-		OptionDescription = new LocalizedText { ["ru"] = optionDescription },
 		IsDiscontinued = isDiscontinued,
 		Items = [item],
 	};
 
 	private static ModFeedData CreateUnavailableGraphPack(string name = "Old", bool isDiscontinued = false) =>
-		CreateGraphPack(name, "", new ModFeedItem
+		CreateGraphPack(name, new ModFeedItem
 		{
 			Version = NuGetVersion.Parse("1.0.0"),
 			ArchiveDownloadInfo = new DownloadInfo { S3Path = "old.7z" },

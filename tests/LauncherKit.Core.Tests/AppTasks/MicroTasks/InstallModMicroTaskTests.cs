@@ -53,11 +53,12 @@ public sealed class InstallModMicroTaskTests
 		var installSteps = new XmlScriptType().LoadScript(xml, true).InstallSteps;
 		var selectedStep = installSteps[1];
 		var selectedOption = selectedStep.OptionGroups[0].Options[1];
+		var choices = new FomodChoices(installSteps);
 		var mocker = CreateMocker();
 		mocker.GetMock<IFileStorageService>().Setup(x => x.GetFilePath(ArchiveName)).Returns(ArchivePath);
 		var installer = mocker.GetMock<IFomodInstaller>();
 		installer.SetupGet(x => x.Title).Returns("Example FOMOD");
-		installer.SetupGet(x => x.InstallSteps).Returns(installSteps);
+		installer.SetupGet(x => x.Choices).Returns(choices);
 		installer.Setup(x => x.Install(
 				It.Is<IReadOnlyList<ConfiguredInstallStep>>(steps => steps.Count == installSteps.Count
 					&& steps[1].Step == selectedStep
@@ -113,11 +114,12 @@ public sealed class InstallModMicroTaskTests
 		// Arrange
 		var xml = await File.ReadAllTextAsync(Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "ModuleConfig.xml"));
 		var installSteps = new XmlScriptType().LoadScript(xml, true).InstallSteps;
+		var choices = new FomodChoices(installSteps);
 		var mocker = CreateMocker();
 		mocker.GetMock<IFileStorageService>().Setup(x => x.GetFilePath(ArchiveName)).Returns(ArchivePath);
 		var installer = mocker.GetMock<IFomodInstaller>();
 		installer.SetupGet(x => x.Title).Returns("Example FOMOD");
-		installer.SetupGet(x => x.InstallSteps).Returns(installSteps);
+		installer.SetupGet(x => x.Choices).Returns(choices);
 		installer.Setup(x => x.Install(It.IsAny<IReadOnlyList<ConfiguredInstallStep>>(), It.IsAny<Action<double>?>(),
 				It.IsAny<Action?>(), CancellationToken.None))
 			.Callback<IReadOnlyList<ConfiguredInstallStep>, Action<double>?, Action?, CancellationToken>((_, progress, extracted, _) =>
@@ -169,6 +171,46 @@ public sealed class InstallModMicroTaskTests
 			("progress", new MicroTaskDescription.ExtractArchive(ArchiveName), 0, false),
 			("operation", MicroTaskDescription.Installing.Instance, 0.5, true),
 		}));
+	}
+
+	[Test]
+	public async Task Execute_FomodWithoutChoicePages_SkipsSelectionAndInstallsImmediately()
+	{
+		// Arrange
+		var mocker = CreateMocker();
+		mocker.GetMock<IFileStorageService>().Setup(x => x.GetFilePath(ArchiveName)).Returns(ArchivePath);
+		var installer = mocker.GetMock<IFomodInstaller>();
+		installer.SetupGet(x => x.Choices).Returns(new FomodChoices(Array.Empty<InstallStep>()));
+		installer.Setup(x => x.Install(
+				It.Is<IReadOnlyList<ConfiguredInstallStep>>(steps => steps.Count == 0),
+				It.IsAny<Action<double>?>(), It.IsAny<Action?>(), CancellationToken.None))
+			.Returns(Task.CompletedTask);
+		var fomodInstallService = mocker.GetMock<IFomodInstallService>();
+		fomodInstallService.Setup(x => x.IsFomodArchive(ArchivePath, CancellationToken.None)).ReturnsAsync(true);
+		fomodInstallService.Setup(x => x.CreateInstaller(ArchivePath, ModName, CancellationToken.None))
+			.ReturnsAsync(installer.Object);
+		mocker.GetMock<IModOrganizerService>()
+			.Setup(x => x.ActivateMod(ModName, true, true, CancellationToken.None))
+			.Returns(Task.CompletedTask);
+		var sut = CreateSut(mocker, null);
+		using var subject = new Subject<MicroTaskStep>();
+		var sawChoices = false;
+		using var subscription = subject.Subscribe(step =>
+		{
+			if (step is MicroTaskStep.SelectChoices)
+			{
+				sawChoices = true;
+			}
+		});
+
+		// Act
+		await sut.Execute(subject, CancellationToken.None);
+
+		// Assert
+		installer.VerifyAll();
+		mocker.GetMock<IModOrganizerService>().Verify(
+			x => x.ActivateMod(ModName, true, true, CancellationToken.None), Times.Once);
+		Assert.That(sawChoices, Is.False);
 	}
 
 	[Test]

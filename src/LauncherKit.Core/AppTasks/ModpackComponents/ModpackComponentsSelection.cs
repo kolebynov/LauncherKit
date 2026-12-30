@@ -7,7 +7,8 @@ namespace LauncherKit.Core.AppTasks.ModpackComponents;
 /// and the option is unavailable.
 /// </summary>
 public sealed record ModComponentOption(
-	string Name, string? OptionDescription, AppTask? InstallTask, IReadOnlyList<DownloadInfo> Downloads, bool IsDefault = false);
+	string Name, string? OptionDescription, AppTask? InstallTask, IReadOnlyList<DownloadInfo> Downloads, bool IsDefault = false,
+	string? FeedMarkdownPath = null, IReadOnlyList<string>? ScreenshotPaths = null);
 
 /// <summary>A declared component and its available installation options.</summary>
 public sealed record ModpackComponentOffer(InstallComponent Definition, IReadOnlyList<ModComponentOption> Options);

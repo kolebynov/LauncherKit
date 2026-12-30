@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Globalization;
+using System.Text;
 using NuGet.Versioning;
 
 namespace LauncherKit.FeedEditor.Feed;
@@ -12,10 +13,22 @@ public static class FeedRules
 {
 	public const int Sha256HexLength = 64;
 
+	private const int MaxPercentDecodePasses = 5;
+
 	private static readonly SearchValues<char> InvalidFileNameChars = SearchValues.Create("<>:\"/\\|?*");
 
 	public static readonly Func<string?, string?> Required =
 		value => string.IsNullOrWhiteSpace(value) ? "Обязательное поле." : null;
+
+	/// <summary>
+	/// Optional screenshot key: a safe bucket-relative path, as requested by the launcher's screenshot loader. The
+	/// launcher rejects absolute, rooted, traversing, percent-encoded-separator and query/fragment paths before making
+	/// a request.
+	/// </summary>
+	public static readonly Func<string?, string?> ScreenshotPath =
+		value => string.IsNullOrWhiteSpace(value) ? "Обязательное поле."
+			: IsSafeBucketKey(value) ? null
+			: "Недопустимый путь: нужен путь относительно корня бакета без абсолютных и сетевых путей, «..», «\\», «?», «#» и экранированных разделителей.";
 
 	public static readonly Func<string?, string?> Language = ValidateLanguage;
 
@@ -72,6 +85,122 @@ public static class FeedRules
 			: value.EndsWith("_separator", StringComparison.OrdinalIgnoreCase) ? "Укажите имя без суффикса _separator."
 			: value.AsSpan().ContainsAny(InvalidFileNameChars) || value.Any(char.IsControl) ? "Имя не должно содержать символы < > : \" / \\ | ? *."
 			: null;
+
+	/// <summary>
+	/// Mirrors the launcher's <c>FeedPath.TryResolve</c> relative-key checks so an editor-approved key is never rejected
+	/// before a request is made.
+	/// </summary>
+	private static bool IsSafeBucketKey(string path)
+	{
+		if (char.IsWhiteSpace(path[0]) || char.IsWhiteSpace(path[^1]) || path[0] == '/' || path.Contains('\\', StringComparison.Ordinal)
+			|| path.Contains('?', StringComparison.Ordinal) || path.Contains('#', StringComparison.Ordinal) || path.Any(char.IsControl)
+			|| Uri.TryCreate(path, UriKind.Absolute, out _))
+		{
+			return false;
+		}
+
+		var segments = path.Split('/');
+		for (var index = 0; index < segments.Length; index++)
+		{
+			var isFirst = index == 0;
+			if (!IsValidBucketKeySegment(segments[index], isFirst) || !IsSafeDecodedBucketKeySegment(segments[index], isFirst))
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private static bool IsValidBucketKeySegment(string segment, bool isFirst) =>
+		segment.Length > 0 && segment is not "." and not ".." && !char.IsWhiteSpace(segment[0])
+		&& !char.IsWhiteSpace(segment[^1]) && !segment.Any(char.IsControl)
+		&& !segment.Contains('\\', StringComparison.Ordinal) && !segment.Contains('?', StringComparison.Ordinal)
+		&& !segment.Contains('#', StringComparison.Ordinal)
+		&& !(isFirst && segment.Contains(':', StringComparison.Ordinal));
+
+	/// <summary>
+	/// Decodes percent-escapes repeatedly and requires every stage to stay one safe segment: encoded separators,
+	/// traversal, query/fragment indicators, controls and malformed or re-encoded escapes are rejected. The first
+	/// segment also rejects a colon so a scheme-like path is never accepted as relative.
+	/// </summary>
+	private static bool IsSafeDecodedBucketKeySegment(string segment, bool isFirst)
+	{
+		var decoded = segment;
+		for (var pass = 0; pass < MaxPercentDecodePasses; pass++)
+		{
+			if (!TryPercentDecode(decoded, out var next) || !IsValidBucketKeySegment(next, isFirst)
+				|| next.Contains('/', StringComparison.Ordinal))
+			{
+				return false;
+			}
+
+			if (string.Equals(next, decoded, StringComparison.Ordinal))
+			{
+				return true;
+			}
+
+			decoded = next;
+		}
+
+		return false;
+	}
+
+	private static bool TryPercentDecode(string value, out string decoded)
+	{
+		if (!value.Contains('%', StringComparison.Ordinal))
+		{
+			decoded = value;
+			return true;
+		}
+
+		var builder = new StringBuilder(value.Length);
+		for (var i = 0; i < value.Length; i++)
+		{
+			var character = value[i];
+			if (character != '%')
+			{
+				builder.Append(character);
+				continue;
+			}
+
+			if (i + 2 >= value.Length || !TryHex(value[i + 1], out var high) || !TryHex(value[i + 2], out var low))
+			{
+				decoded = value;
+				return false;
+			}
+
+			builder.Append((char)((high << 4) | low));
+			i += 2;
+		}
+
+		decoded = builder.ToString();
+		return true;
+	}
+
+	private static bool TryHex(char character, out int value)
+	{
+		if (character is >= '0' and <= '9')
+		{
+			value = character - '0';
+			return true;
+		}
+
+		if (character is >= 'a' and <= 'f')
+		{
+			value = character - 'a' + 10;
+			return true;
+		}
+
+		if (character is >= 'A' and <= 'F')
+		{
+			value = character - 'A' + 10;
+			return true;
+		}
+
+		value = 0;
+		return false;
+	}
 
 	private static bool IsSha256Hex(string? value) => value is { Length: Sha256HexLength } && value.All(char.IsAsciiHexDigit);
 }

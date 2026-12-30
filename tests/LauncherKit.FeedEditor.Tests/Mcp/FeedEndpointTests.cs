@@ -223,6 +223,29 @@ public sealed class FeedEndpointTests
 		storage.Verify(x => x.PutObjectAsync(It.IsAny<PutObjectRequest>(), It.IsAny<CancellationToken>()), Times.Once);
 	}
 
+	[Test]
+	public async Task Patch_RemovingLastScreenshotPath_RejectsPreviewAndSave()
+	{
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var storage = SetupStorage(mocker, () => (FeedFixtures.StoredFeedJson(), ETag));
+		await using var app = await Start(mocker);
+		await using var client = await Connect(app);
+		var patch = Patch("""
+			[{"op":"replace","path":"/Mods/0/ScreenshotPaths","value":["Shots/only.png"]},
+			 {"op":"remove","path":"/Mods/0/ScreenshotPaths/0"}]
+			""");
+
+		foreach (var dryRun in new[] { true, false })
+		{
+			patch["dryRun"] = dryRun;
+			var result = await client.CallToolAsync("patch_feed", patch);
+			Assert.That(result.IsError, Is.True);
+			Assert.That(Text(result), Does.Contain("ScreenshotPaths"));
+		}
+
+		storage.Verify(x => x.PutObjectAsync(It.IsAny<PutObjectRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+	}
+
 	[TestCase("/SkyrimDownloadInfo/Hash", "")]
 	[TestCase("/SkyrimDownloadInfo/Hash", "   ")]
 	[TestCase("/SkyrimDownloadInfo/Hash", "ABC")]

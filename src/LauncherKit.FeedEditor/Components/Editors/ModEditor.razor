@@ -24,9 +24,6 @@
 			</MudSelect>
 		</MudItem>
 		<MudItem xs="12" md="6">
-			<LocalizedField @bind-Value="Mod.OptionDescription" Label="Описание варианта при установке сборки" Optional="true" />
-		</MudItem>
-		<MudItem xs="12" md="6">
 			<MudSwitch @bind-Value="Mod.IsDiscontinued" Label="Снят с поддержки" Color="Color.Primary" />
 			<MudText Typo="Typo.caption">Скрывается для версий сборки, которые не поддерживает ни одна его версия, вместо пометки «не обновлен»</MudText>
 		</MudItem>
@@ -35,6 +32,41 @@
 			<MudText Typo="Typo.caption">Лаунчер предупреждает об этом при первой установке и при удалении</MudText>
 		</MudItem>
 	</MudGrid>
+
+	<MudStack Spacing="2">
+		<MudText Typo="Typo.subtitle1">Скриншоты</MudText>
+		<MudText Typo="Typo.caption" Class="mud-text-secondary">
+			Необязательны. Упорядоченный список путей к PNG или JPEG в бакете: показываются в карточке мода и при выборе мода. Пути — относительно корня бакета.
+		</MudText>
+		@for (var i = 0; i < _screenshotRows.Count; i++)
+		{
+			var index = i;
+			var row = _screenshotRows[index];
+			<MudStack @key="row" Row="true" AlignItems="AlignItems.Start" Spacing="1">
+				<div class="flex-grow-1" style="min-width: 0">
+					<S3PathField Value="@row.Path" ValueChanged="@(value => SetScreenshotAsync(row, value))"
+								 Label="@($"Скриншот {index + 1}")" Required="true" Validation="@FeedRules.ScreenshotPath" />
+				</div>
+				<MudTooltip Text="Переместить выше">
+					<MudIconButton Icon="@Icons.Material.Filled.ArrowUpward" Size="Size.Small" Class="mt-1" aria-label="Переместить скриншот выше"
+								   Disabled="@(index == 0)" OnClick="@(() => MoveScreenshotAsync(index, index - 1))" />
+				</MudTooltip>
+				<MudTooltip Text="Переместить ниже">
+					<MudIconButton Icon="@Icons.Material.Filled.ArrowDownward" Size="Size.Small" Class="mt-1" aria-label="Переместить скриншот ниже"
+								   Disabled="@(index == _screenshotRows.Count - 1)" OnClick="@(() => MoveScreenshotAsync(index, index + 1))" />
+				</MudTooltip>
+				<MudTooltip Text="Удалить">
+					<MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" Class="mt-1" aria-label="Удалить скриншот"
+								   OnClick="@(() => RemoveScreenshotAsync(index))" />
+				</MudTooltip>
+			</MudStack>
+		}
+		<MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+			<MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add"
+					   OnClick="AddScreenshotAsync">Добавить скриншот</MudButton>
+			<MudText Typo="Typo.caption" Class="mud-text-secondary">Записей: @_screenshotRows.Count</MudText>
+		</MudStack>
+	</MudStack>
 
 	<MudText Typo="Typo.subtitle1">Версии</MudText>
 	<ListEditor TItem="ModItemModel" Items="Mod.Items" Factories="ItemFactories"
@@ -46,8 +78,64 @@
 </MudStack>
 
 @code {
+	private sealed class ScreenshotRow
+	{
+		public string Path { get; set; } = string.Empty;
+	}
+
 	private static readonly IReadOnlyList<ListItemFactory<ModItemModel>> ItemFactories = [new("версию", () => new ModItemModel())];
+
+	private List<ScreenshotRow> _screenshotRows = [];
+	private ModModel? _screenshotOwner;
 
 	[Parameter, EditorRequired]
 	public required ModModel Mod { get; set; }
+
+	[CascadingParameter(Name = FeedChangedCascade.Name)]
+	public EventCallback Changed { get; set; }
+
+	protected override void OnParametersSet()
+	{
+		if (ReferenceEquals(_screenshotOwner, Mod))
+		{
+			return;
+		}
+
+		_screenshotOwner = Mod;
+		_screenshotRows = Mod.ScreenshotPaths.Select(path => new ScreenshotRow { Path = path }).ToList();
+	}
+
+	private async Task SetScreenshotAsync(ScreenshotRow row, string value)
+	{
+		row.Path = value;
+		SyncScreenshotPaths();
+		await Changed.InvokeAsync();
+	}
+
+	private async Task AddScreenshotAsync()
+	{
+		_screenshotRows.Add(new ScreenshotRow());
+		SyncScreenshotPaths();
+		await Changed.InvokeAsync();
+	}
+
+	private async Task RemoveScreenshotAsync(int index)
+	{
+		_screenshotRows.RemoveAt(index);
+		SyncScreenshotPaths();
+		await Changed.InvokeAsync();
+	}
+
+	private async Task MoveScreenshotAsync(int index, int target)
+	{
+		(_screenshotRows[index], _screenshotRows[target]) = (_screenshotRows[target], _screenshotRows[index]);
+		SyncScreenshotPaths();
+		await Changed.InvokeAsync();
+	}
+
+	private void SyncScreenshotPaths()
+	{
+		Mod.ScreenshotPaths.Clear();
+		Mod.ScreenshotPaths.AddRange(_screenshotRows.Select(row => row.Path));
+	}
 }

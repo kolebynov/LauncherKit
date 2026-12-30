@@ -6,6 +6,7 @@ namespace LauncherKit.Desktop.ViewModels;
 
 public partial class ChoiceStepViewModel : ViewModelBase
 {
+	private readonly bool _singleChoiceHasRequiredOption;
 
 	public ChoiceStep Step { get; }
 
@@ -23,13 +24,22 @@ public partial class ChoiceStepViewModel : ViewModelBase
 	public ChoiceStepViewModel(ChoiceStep step)
 	{
 		Step = step;
-		Options = step.Options.Select(x => new ChoiceOptionViewModel(x, CanDeselect)).ToList();
-
+		Options = step.Options.Select(x => new ChoiceOptionViewModel(x, CanSelect, CanDeselect)).ToList();
+		_singleChoiceHasRequiredOption =
+			SelectionMode is ChoiceSelectionMode.ExactlyOne or ChoiceSelectionMode.AtMostOne &&
+			Options.Any(x => x.IsRequired);
+		NormalizeInitialSelection();
+		var initializing = true;
 		foreach (var optionViewModel in Options)
 		{
 			optionViewModel.ObservePropertyChanged(x => x.IsSelected)
 				.Subscribe(isSelected =>
 				{
+					if (initializing)
+					{
+						return;
+					}
+
 					AllRequiredOptionsSelected = CalculateAllRequiredOptionsSelected();
 					if (isSelected && SelectionMode == ChoiceSelectionMode.ExactlyOne)
 					{
@@ -42,7 +52,40 @@ public partial class ChoiceStepViewModel : ViewModelBase
 					}
 				});
 		}
+
+		initializing = false;
+		foreach (var option in Options)
+		{
+			option.UpdateCanToggle();
+		}
+
 		AllRequiredOptionsSelected = CalculateAllRequiredOptionsSelected();
+	}
+
+	private void NormalizeInitialSelection()
+	{
+		if (_singleChoiceHasRequiredOption)
+		{
+			foreach (var option in Options.Where(x => x is { IsRequired: false, IsSelected: true }))
+			{
+				option.IsSelected = false;
+			}
+
+			return;
+		}
+
+		if (SelectionMode == ChoiceSelectionMode.ExactlyOne)
+		{
+			var selected = Options.Where(x => x.IsSelected).ToArray();
+			if (selected.Length > 1)
+			{
+				var kept = selected[0];
+				foreach (var option in selected.Where(x => x != kept))
+				{
+					option.IsSelected = false;
+				}
+			}
+		}
 	}
 
 	public ChoiceStepSelection GetSelection() => new()
@@ -56,7 +99,8 @@ public partial class ChoiceStepViewModel : ViewModelBase
 		var requiredOptionsSelected = Options.Where(x => x.IsRequired).All(x => x.IsSelected);
 		var optionalSelected = SelectionMode switch
 		{
-			ChoiceSelectionMode.AtLeastOne or ChoiceSelectionMode.ExactlyOne => Options.Any(x => x.IsSelected),
+			ChoiceSelectionMode.AtLeastOne => Options.Any(x => x.IsSelected),
+			ChoiceSelectionMode.ExactlyOne => Options.Count(x => x.IsSelected) == 1,
 			ChoiceSelectionMode.AtMostOne => Options.Count(x => x.IsSelected) <= 1,
 			ChoiceSelectionMode.All => Options.Where(x => x.IsAvailable).All(x => x.IsSelected),
 			ChoiceSelectionMode.Any => true,
@@ -66,6 +110,12 @@ public partial class ChoiceStepViewModel : ViewModelBase
 
 		return requiredOptionsSelected && optionalSelected;
 	}
+
+	/// <summary>
+	/// Whether <paramref name="option"/> may be selected: a required choice in a single-choice mode already fills it,
+	/// so another option cannot be checked beside it.
+	/// </summary>
+	private bool CanSelect(ChoiceOptionViewModel option) => !_singleChoiceHasRequiredOption || option.IsRequired;
 
 	/// <summary>
 	/// Whether <paramref name="option"/> may be deselected: modes that need a selection never let the user
@@ -88,6 +138,7 @@ public partial class ChoiceStepViewModel : ViewModelBase
 
 	public partial class ChoiceOptionViewModel : ViewModelBase
 	{
+		private readonly Func<ChoiceOptionViewModel, bool> _canSelect;
 		private readonly Func<ChoiceOptionViewModel, bool> _canDeselect;
 		private bool _isSelected;
 
@@ -97,10 +148,20 @@ public partial class ChoiceStepViewModel : ViewModelBase
 
 		public ChoiceText Description => Option.Description;
 
+		public ChoiceImage? Image => Option.Image;
+
+		/// <summary>Whether the option has a Markdown description the view can reveal on demand.</summary>
+		public bool HasDetails => Option.FeedMarkdownPath is not null;
+
+		/// <summary>Whether the option has screenshots (feed paths or a FOMOD archive image) the view can reveal on demand.</summary>
+		public bool HasScreenshots => Option.ScreenshotPaths is { Count: > 0 } || Image is not null;
+
 		public bool IsSelected
 		{
 			get => _isSelected;
-			set => SetProperty(ref _isSelected, IsRequired || (value ? IsAvailable : _isSelected && !_canDeselect(this)));
+			set => SetProperty(ref _isSelected, IsRequired || (value
+				? IsAvailable && _canSelect(this)
+				: _isSelected && !_canDeselect(this)));
 		}
 
 		/// <summary>
@@ -116,13 +177,16 @@ public partial class ChoiceStepViewModel : ViewModelBase
 
 		public ChoiceText? UnavailableReason => Option.UnavailableReason;
 
-		public ChoiceOptionViewModel(ChoiceOption option, Func<ChoiceOptionViewModel, bool> canDeselect)
+		public ChoiceOptionViewModel(ChoiceOption option, Func<ChoiceOptionViewModel, bool> canSelect,
+			Func<ChoiceOptionViewModel, bool> canDeselect)
 		{
 			Option = option;
+			_canSelect = canSelect;
 			_canDeselect = canDeselect;
 			_isSelected = IsRequired || (IsAvailable && option.IsSelectedByDefault);
 		}
 
-		internal void UpdateCanToggle() => CanToggle = IsAvailable && !IsRequired && (!IsSelected || _canDeselect(this));
+		internal void UpdateCanToggle() => CanToggle = IsAvailable && !IsRequired &&
+			(IsSelected ? _canDeselect(this) : _canSelect(this));
 	}
 }

@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuGet.Versioning;
 using LauncherKit.Core.Backups;
 using LauncherKit.Core.Db;
 using LauncherKit.Core.Models;
+using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
 using LauncherKit.Core.Tests.TestSupport;
 using LauncherKit.Infrastructure;
@@ -176,6 +178,60 @@ public sealed class InstallBackupServiceTests
 
 		// Assert
 		Assert.That(Act, Throws.InvalidOperationException);
+	}
+
+	[Test]
+	public async Task Restore_Real7zAttributeDirectoryEntries_DeletesCreatedEmptyAndNestedDirectories()
+	{
+		// Arrange
+		using var skyrim = new TempDirectory();
+		using var database = new SqliteDatabase();
+		using var dbContext = database.CreateMigratedSkyrimLocalContext();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		mocker.GetMock<ILaunchersRootDirectoryManager>().SetupGet(x => x.Directory).Returns(@"C:\Launcher");
+		mocker.Use<ILogger<SevenZipService>>(NullLogger<SevenZipService>.Instance);
+		mocker.GetMock<IProcessRunner>()
+			.Setup(x => x.StartProcessAndAssertSuccess(
+				It.Is<ProcessStartInfo>(info => info.FileName.EndsWith("7z.exe", StringComparison.Ordinal) &&
+					info.Arguments == "l -slt \"archive.7z\"  -sccUTF-8"),
+				true,
+				CancellationToken.None,
+				It.IsAny<Action<string?>?>()))
+			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?>((_, _, _, output) =>
+			{
+				output!("----------");
+				output!("Path = EmptyFolder");
+				output!("Size = 0");
+				output!("Packed Size = 0");
+				output!("Attributes = D");
+				output!("");
+				output!("Path = Shaders\\Deep\\fx.hlsl");
+				output!("Size = 2");
+				output!("Packed Size = 2");
+				output!("Attributes = A");
+				output!("");
+			})
+			.Returns(Task.CompletedTask);
+		mocker.Use<ISevenZipService>(mocker.CreateInstance<SevenZipService>());
+		var sut = CreateSut(mocker, skyrim.Path, dbContext);
+
+		// Act
+		await sut.BackupBeforeExtraction(Backup, "archive.7z", new SkyrimRelativePath("Data"), CancellationToken.None);
+		var created = await File.ReadAllLinesAsync(
+			skyrim.Combine(@".ExampleLauncher\Backups\Mods\Mod\1.0.0\1.2\Created.txt"));
+		skyrim.CreateDirectory(@"Data\EmptyFolder");
+		skyrim.CreateFile(@"Data\Shaders\Deep\fx.hlsl", "fx");
+		var restored = await sut.Restore(Backup, CancellationToken.None);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(created, Does.Contain(@"Data\EmptyFolder\"));
+			Assert.That(created, Does.Contain(@"Data\Shaders\"));
+			Assert.That(restored, Is.True);
+			Assert.That(Directory.Exists(skyrim.Combine(@"Data\EmptyFolder")), Is.False);
+			Assert.That(Directory.Exists(skyrim.Combine(@"Data\Shaders")), Is.False);
+		});
 	}
 
 	[Test]

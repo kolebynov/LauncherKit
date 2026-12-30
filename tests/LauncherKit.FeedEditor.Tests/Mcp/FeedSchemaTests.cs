@@ -23,9 +23,28 @@ public sealed class FeedSchemaTests
 		Assert.That(root["properties"]!["UnknownProperties"], Is.Null);
 	}
 
+	[Test]
+	public void Get_ModScreenshotPaths_IsOptionalNonEmptyArrayOfDescribedStrings()
+	{
+		var schema = FeedSchema.Get("/Mods/-/ScreenshotPaths");
+		var modRequired = FeedSchema.Get("/Mods/-")["required"]!.AsArray().Select(name => name!.GetValue<string>());
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(schema["type"]!.GetValue<string>(), Is.EqualTo("array"));
+			Assert.That(schema["items"]!["type"]!.GetValue<string>(), Is.EqualTo("string"));
+			Assert.That(schema["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(schema["description"]!.GetValue<string>(), Does.Contain("ordered").And.Contain("screenshot"));
+			Assert.That(schema["items"]!["description"]!.GetValue<string>(), Does.Contain("safe relative path"));
+			Assert.That(modRequired, Does.Not.Contain("ScreenshotPaths"));
+		});
+	}
+
 	[TestCase("/Mods/1/DisplayName/en")]
+	[TestCase("/Mods/0/ScreenshotPaths/-")]
 	[TestCase("/BetaVersions/hash~1with~0escapes")]
 	[TestCase("/Mods/0/Items/9/Dependencies/-/Mods/0/VersionRange")]
+	[TestCase("/InstallComponents/0/Options/0/Description/ru")]
 	[TestCase("/Modpacks/0/Patches/0/InstallSteps/-/Actions/0/Steps/0/Options/0/Description/ru")]
 	[TestCase("/Mods/3/Items/0/Patches/0/InstallSteps/0/Actions/0/DownloadInfo/Hash")]
 	[TestCase("/Launchers/-/DownloadInfo/S3Path")]
@@ -79,7 +98,9 @@ public sealed class FeedSchemaTests
 	[TestCase("/Mods/-/Items/-/Placement/Separator", "_separator")]
 	[TestCase("/Mods/-/Items/-/Placement/$type", "first property")]
 	[TestCase("/Mods/-/DescriptionPath/ru", "bucket-relative Markdown")]
+	[TestCase("/Mods/-/ScreenshotPaths", "bucket-relative PNG or JPEG")]
 	[TestCase("/ModCategories/-/Description/en", "Inline Markdown")]
+	[TestCase("/InstallComponents/-/Options/-/Description", "modpack installation choices")]
 	[TestCase("/BetaVersions/hash", "NuGet range")]
 	[TestCase("/Modpacks/-/Patches/-/InstallSteps/-/Actions/-/Steps/-/Options/-/Id", "result key")]
 	[TestCase("/Mods/-/Items/-/InstallSteps/-/Condition/StepIndex", "Zero-based")]
@@ -184,6 +205,51 @@ public sealed class FeedSchemaTests
 		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains(field));
 	}
 
+	[TestCase("""{"op":"replace","path":"/Mods/0/ScreenshotPaths","value":"Shots/1.png"}""")]
+	[TestCase("""{"op":"replace","path":"/Mods/0/ScreenshotPaths","value":[1]}""")]
+	[TestCase("""{"op":"replace","path":"/Mods/0/ScreenshotPaths","value":null}""")]
+	public void Validate_MalformedModScreenshotPaths_RejectsAtModPath(string operation)
+	{
+		var feed = Patched(operation);
+
+		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains("ScreenshotPaths"));
+	}
+
+	[Test]
+	public void Validate_RemovingOneOfMultipleScreenshotPaths_RemainsValid()
+	{
+		var feed = Patched("""{"op":"remove","path":"/Mods/0/ScreenshotPaths/1"}""");
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(() => FeedSchema.Validate(feed), Throws.Nothing);
+			Assert.That(FeedValidator.Validate(FeedJson.Deserialize(feed.ToJsonString())), Is.Empty);
+		});
+	}
+
+	[Test]
+	public void Validate_RemovingScreenshotPathsProperty_RemainsValid()
+	{
+		var feed = Patched("""{"op":"remove","path":"/Mods/0/ScreenshotPaths"}""");
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(() => FeedSchema.Validate(feed), Throws.Nothing);
+			Assert.That(FeedValidator.Validate(FeedJson.Deserialize(feed.ToJsonString())), Is.Empty);
+			Assert.That(feed["Mods"]![0]!.AsObject().ContainsKey("ScreenshotPaths"), Is.False);
+		});
+	}
+
+	[Test]
+	public void Validate_RemovingLastScreenshotPath_RejectsEmptyArray()
+	{
+		var feed = Patched(
+			"""{"op":"replace","path":"/Mods/0/ScreenshotPaths","value":["Shots/only.png"]}""",
+			"""{"op":"remove","path":"/Mods/0/ScreenshotPaths/0"}""");
+
+		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains("ScreenshotPaths"));
+	}
+
 	[TestCase("""{"Paths":["a"],"$type":"RemoveFileSystemItem"}""", "Actions")]
 	[TestCase("""{"$type":"Unknown"}""", "Actions")]
 	[TestCase("""{"$type":"ActivateMods","Mods":["x"]}""", "Actions")]
@@ -253,6 +319,7 @@ public sealed class FeedSchemaTests
 		Assert.Multiple(() =>
 		{
 			Assert.That(FeedSchema.Get("/Mods/0/Items/0/InstallSteps/0/Actions")!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(FeedSchema.Get("/Mods/-/ScreenshotPaths")!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
 			Assert.That(FeedSchema.Get("/Mods/0/Items/0/InstallSteps/0/Actions/-/Steps")!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
 			Assert.That(FeedSchema.Get("/Mods/0/Items/0/InstallSteps/0/Actions/-/Steps/-/Options")!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
 			Assert.That(ActionVariant("SelectRequiredMod")["properties"]!["Mods"]!["minItems"]!.GetValue<int>(), Is.EqualTo(1));
@@ -289,6 +356,7 @@ public sealed class FeedSchemaTests
 	[TestCase("/ModCategories/-/Description")]
 	[TestCase("/Mods/-/DisplayName")]
 	[TestCase("/Mods/-/DescriptionPath")]
+	[TestCase("/InstallComponents/-/Options/-/Description")]
 	[TestCase("/Mods/-/Items/-/InstallSteps/-/Actions/-/Steps/-/Options/-/Description")]
 	public void Get_LocalizedMaps_RequireAtLeastOneNonBlankTranslation(string path)
 	{
@@ -318,6 +386,9 @@ public sealed class FeedSchemaTests
 			Assert.That(option["IsRequired"]!["default"]!.GetValue<bool>(), Is.False);
 			Assert.That(option["IsSelectedByDefault"]!["default"]!.GetValue<bool>(), Is.False);
 			Assert.That(FeedSchema.Get("/InstallComponents/-/Options/-/IsDefault")!["default"]!.GetValue<bool>(), Is.False);
+			Assert.That(FeedSchema.Get("/InstallComponents/-/Options/-")!["required"]!.AsArray()
+				.Select(field => field!.GetValue<string>()), Does.Not.Contain("Description"));
+			Assert.That(FeedSchema.Get("/InstallComponents/-/Options/-/Description")!["minProperties"]!.GetValue<int>(), Is.EqualTo(1));
 			Assert.That(destination["type"]!.GetValue<string>(), Is.EqualTo("string"));
 			Assert.That(destination["pattern"], Is.Null);
 			Assert.That(destination["minLength"], Is.Null);

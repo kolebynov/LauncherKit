@@ -309,7 +309,7 @@ def cmd_smoke(args) -> int:
 def verify_mock_fixtures(args, mock_url: str) -> None:
     """Kit start hook: the selected mock server (possibly an already running one, which the kit reuses whenever it
     answers the feed) must serve this sample's fixtures byte for byte."""
-    for name in (args.feed or 'feedV12.json', 'Test.zip', make_mocks.SAMPLE_DOWNLOAD_PATH):
+    for name in (args.feed or 'feedV13.json', 'Test.zip', make_mocks.SAMPLE_DOWNLOAD_PATH):
         try:
             with urllib.request.urlopen(mock_url + name, timeout=5) as response:
                 served = response.read()

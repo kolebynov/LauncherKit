@@ -85,7 +85,7 @@ static async Task HandleTestDownload(CancellationToken cancellationToken)
 		RegistryKey = @"HKEY_CURRENT_USER\Software\LauncherKit\DownloadHelper",
 		Version = "1.0.0",
 	}.Build());
-	// The feed to download from comes from the environment, e.g. LAUNCHER_DOWNLOAD_HELPER_Feed__FeedPath=feedV12.json,
+	// The feed to download from comes from the environment, e.g. LAUNCHER_DOWNLOAD_HELPER_Feed__FeedPath=feedV13.json,
 	// LAUNCHER_DOWNLOAD_HELPER_Urls__Feed__MainUrl and the optional LAUNCHER_DOWNLOAD_HELPER_Urls__Feed__ProxyUrl.
 	var configuration = appBuilder.Configuration;
 	configuration.AddInMemoryCollection(new Dictionary<string, string?>

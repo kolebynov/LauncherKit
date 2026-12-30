@@ -2,6 +2,7 @@
 using FomodInstaller.Scripting.XmlScript;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using LauncherKit.Core.Choices;
 using LauncherKit.Core.Exceptions;
 using LauncherKit.Core.Fomod;
 using LauncherKit.Core.Services;
@@ -47,7 +48,7 @@ public sealed class FomodInstallerTests
 		var sut = new Sut(
 			mocker.GetMock<ISevenZipService>().Object, mocker.GetMock<ITempStorageService>().Object,
 			logger, fileSystem.Object, StringComparer.Ordinal,
-			script, "archive.7z", temp.Path, "Example");
+			script, new FomodChoices(script.InstallSteps), "archive.7z", temp.Path, "Example");
 
 		await sut.Install([new ConfiguredInstallStep { Step = selectedStep, SelectedOptions = [selectedOption] }], null,
 			() => calls.Add("extracted"), CancellationToken.None);
@@ -79,7 +80,7 @@ public sealed class FomodInstallerTests
 		var sut = new Sut(
 			mocker.GetMock<ISevenZipService>().Object, mocker.GetMock<ITempStorageService>().Object,
 			NullLogger<Sut>.Instance, fileSystem.Object, StringComparer.Ordinal,
-			script, "archive.7z", temp.Path, "Example");
+			script, new FomodChoices(script.InstallSteps), "archive.7z", temp.Path, "Example");
 
 		// The strict file system mock fails any deletion of the mod directory or move into it.
 		Assert.That(async () => await sut.Install([], null, cancellation.Cancel, cancellation.Token),
@@ -115,7 +116,7 @@ public sealed class FomodInstallerTests
 		fileSystem.Setup(x => x.SafeDeleteDirectory(extractionDirectory)).Returns(FileSystemUtils.SafeDeleteResult.Success.Instance);
 		var sut = new Sut(
 			mocker.GetMock<ISevenZipService>().Object, mocker.GetMock<ITempStorageService>().Object,
-			logger, fileSystem.Object, StringComparer.Ordinal, script, "archive.7z", temp.Path, "Example");
+			logger, fileSystem.Object, StringComparer.Ordinal, script, new FomodChoices(script.InstallSteps), "archive.7z", temp.Path, "Example");
 
 		await sut.Install([], null, null, CancellationToken.None);
 
@@ -153,7 +154,7 @@ public sealed class FomodInstallerTests
 		fileSystem.Setup(x => x.SafeDeleteDirectory(extractionDirectory)).Returns(FileSystemUtils.SafeDeleteResult.Success.Instance);
 		var sut = new Sut(
 			mocker.GetMock<ISevenZipService>().Object, mocker.GetMock<ITempStorageService>().Object,
-			logger, fileSystem.Object, StringComparer.Ordinal, script, "archive.7z", temp.Path, "Example");
+			logger, fileSystem.Object, StringComparer.Ordinal, script, new FomodChoices(script.InstallSteps), "archive.7z", temp.Path, "Example");
 
 		var exception = await Assert.ThrowsAsync<ModDeletionException>(
 			() => sut.Install([], null, null, CancellationToken.None));
@@ -183,7 +184,7 @@ public sealed class FomodInstallerTests
 		var mocker = new AutoMocker(MockBehavior.Strict);
 		var sut = new Sut(
 			mocker.GetMock<ISevenZipService>().Object, mocker.GetMock<ITempStorageService>().Object,
-			NullLogger<Sut>.Instance, mocker.GetMock<IFileSystemUtils>().Object, StringComparer.Ordinal, script, "archive.7z",
+			NullLogger<Sut>.Instance, mocker.GetMock<IFileSystemUtils>().Object, StringComparer.Ordinal, script, new FomodChoices(script.InstallSteps), "archive.7z",
 			temp.Path, modName);
 
 		Assert.That(async () => await sut.Install([], null, null, CancellationToken.None),
@@ -210,12 +211,167 @@ public sealed class FomodInstallerTests
 		var sut = new Sut(
 			mocker.GetMock<ISevenZipService>().Object, mocker.GetMock<ITempStorageService>().Object,
 			NullLogger<Sut>.Instance, fileSystem.Object, StringComparer.Ordinal,
-			script, "archive.7z", temp.Path, "Example");
+			script, new FomodChoices(script.InstallSteps), "archive.7z", temp.Path, "Example");
 
 		Assert.That(async () => await sut.Install([], null, null, CancellationToken.None),
 			Throws.TypeOf<NotSupportedException>().With.Message.EqualTo(message));
 		mocker.GetMock<ISevenZipService>().VerifyNoOtherCalls();
 	}
+
+	[TestCase("<folder source=\"1. MD's Graphics Lite - Part 1\" destination=\"\"/>", "", "No folders to install")]
+	[TestCase("<folder source=\"1. MD's Graphics Lite - Part 1\" destination=\"\"/>", "<folder source=\"   \" destination=\"\"/>", "Source is required")]
+	public void Install_MissingOrBlankPayloadFolder_ThrowsBeforeTemporaryStorageOrExtraction(string oldXml, string newXml,
+		string message)
+	{
+		using var temp = new TempDirectory();
+		var script = LoadScript(File.ReadAllText(FixturePath).Replace(oldXml, newXml, StringComparison.Ordinal));
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var sut = new Sut(
+			mocker.GetMock<ISevenZipService>().Object, mocker.GetMock<ITempStorageService>().Object,
+			NullLogger<Sut>.Instance, mocker.GetMock<IFileSystemUtils>().Object, StringComparer.Ordinal, script,
+			new FomodChoices(script.InstallSteps), "archive.7z", temp.Path, "Example");
+
+		Assert.That(async () => await sut.Install([], null, null, CancellationToken.None),
+			Throws.TypeOf<NotSupportedException>().With.Message.EqualTo(message));
+		mocker.GetMock<ISevenZipService>().VerifyNoOtherCalls();
+		mocker.GetMock<ITempStorageService>().VerifyNoOtherCalls();
+		mocker.GetMock<IFileSystemUtils>().VerifyNoOtherCalls();
+	}
+
+	[TestCase("FolderB", "FolderB")]
+	[TestCase("FolderB\\Nested", "FolderB/Nested")]
+	[TestCase("FolderB/", "FolderB")]
+	[TestCase("FolderB\\", "FolderB")]
+	[TestCase("FolderB/Nested/", "FolderB/Nested")]
+	public async Task Install_SelectionFromSecondOptionGroup_ExtractsRequiredAndBothGroupsFoldersInOrder(
+		string folderBSource, string expectedFolderBSelector)
+	{
+		using var temp = new TempDirectory();
+		var extractionDirectory = temp.CreateDirectory("extract");
+		var script = LoadScript(MultiGroupXml.Replace("source=\"FolderB\"", $"source=\"{folderBSource}\"", StringComparison.Ordinal));
+		var choices = new FomodChoices(script.InstallSteps);
+		var configured = choices.ToConfiguredInstallSteps(
+		[
+			new ChoiceStepSelection { Step = choices.Steps[0], SelectedOptions = [choices.Steps[0].Options[1]] },
+			new ChoiceStepSelection { Step = choices.Steps[1], SelectedOptions = [choices.Steps[1].Options[1]] },
+		]);
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var fileSystem = mocker.GetMock<IFileSystemUtils>();
+		mocker.GetMock<ITempStorageService>().Setup(x => x.CreateTempDirectory())
+			.Returns(new TempStorageService.TempDirectoryHandle(extractionDirectory, fileSystem.Object));
+		mocker.GetMock<ISevenZipService>()
+			.Setup(x => x.ExtractEntriesFromArchive(
+				It.Is<IEnumerable<string>>(paths => paths.SequenceEqual(new[] { "Required", expectedFolderBSelector, "FolderD" })),
+				"archive.7z", extractionDirectory, true, null, CancellationToken.None))
+			.Returns(Task.CompletedTask);
+		var modDirectory = Path.Combine(temp.Path, "mods", "Example");
+		fileSystem.Setup(x => x.DirectoryExists(modDirectory)).Returns(false);
+		fileSystem.Setup(x => x.GetDirectories(extractionDirectory)).Returns(Array.Empty<string>());
+		fileSystem.Setup(x => x.SafeDeleteDirectory(modDirectory)).Returns(FileSystemUtils.SafeDeleteResult.NotExist.Instance);
+		fileSystem.Setup(x => x.MoveContents(
+			It.Is<IEnumerable<string>>(directories => !directories.Any()), modDirectory));
+		fileSystem.Setup(x => x.SafeDeleteDirectory(extractionDirectory)).Returns(FileSystemUtils.SafeDeleteResult.Success.Instance);
+		var sut = new Sut(
+			mocker.GetMock<ISevenZipService>().Object, mocker.GetMock<ITempStorageService>().Object,
+			NullLogger<Sut>.Instance, fileSystem.Object, StringComparer.Ordinal, script, choices, "archive.7z", temp.Path,
+			"Example");
+
+		await sut.Install(configured, null, null, CancellationToken.None);
+
+		mocker.VerifyAll();
+	}
+
+	[TestCase("*")]
+	[TestCase("Folder*")]
+	[TestCase("Folder?")]
+	[TestCase("-spd")]
+	[TestCase("@listfile")]
+	[TestCase("..\\outside")]
+	[TestCase("FolderB\\..\\..\\outside")]
+	[TestCase("/rooted")]
+	[TestCase("Folder\"quote")]
+	public void Install_NonLiteralPayloadSource_RejectsBeforeTemporaryStorageExtractionOrReplacement(string source)
+	{
+		using var temp = new TempDirectory();
+		var script = LoadScript(MultiGroupXml.Replace("source=\"FolderB\"",
+			$"source=\"{System.Security.SecurityElement.Escape(source)}\"", StringComparison.Ordinal));
+		var choices = new FomodChoices(script.InstallSteps);
+		var configured = choices.ToConfiguredInstallSteps(
+		[
+			new ChoiceStepSelection { Step = choices.Steps[0], SelectedOptions = [choices.Steps[0].Options[1]] },
+			new ChoiceStepSelection { Step = choices.Steps[1], SelectedOptions = [choices.Steps[1].Options[1]] },
+		]);
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var sut = new Sut(
+			mocker.GetMock<ISevenZipService>().Object, mocker.GetMock<ITempStorageService>().Object,
+			NullLogger<Sut>.Instance, mocker.GetMock<IFileSystemUtils>().Object, StringComparer.Ordinal, script, choices,
+			"archive.7z", temp.Path, "Example");
+
+		Assert.That(async () => await sut.Install(configured, null, null, CancellationToken.None),
+			Throws.TypeOf<NotSupportedException>().With.Message.EqualTo("Source must be a literal archive-relative path"));
+		mocker.GetMock<ISevenZipService>().VerifyNoOtherCalls();
+		mocker.GetMock<ITempStorageService>().VerifyNoOtherCalls();
+		mocker.GetMock<IFileSystemUtils>().VerifyNoOtherCalls();
+	}
+
+	private const string MultiGroupXml = """
+		<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+			<moduleName>Multi group</moduleName>
+			<requiredInstallFiles>
+				<folder source="Required" destination=""/>
+			</requiredInstallFiles>
+			<installSteps order="Explicit">
+				<installStep name="Repeated">
+					<optionalFileGroups order="Explicit">
+						<group type="SelectExactlyOne" name="First group">
+							<plugins order="Explicit">
+								<plugin name="A">
+									<description>A</description>
+									<files>
+										<folder source="FolderA" destination=""/>
+									</files>
+									<typeDescriptor>
+										<type name="Optional"/>
+									</typeDescriptor>
+								</plugin>
+								<plugin name="B">
+									<description>B</description>
+									<files>
+										<folder source="FolderB" destination=""/>
+									</files>
+									<typeDescriptor>
+										<type name="Optional"/>
+									</typeDescriptor>
+								</plugin>
+							</plugins>
+						</group>
+						<group type="SelectExactlyOne" name="Second group">
+							<plugins order="Explicit">
+								<plugin name="C">
+									<description>C</description>
+									<files>
+										<folder source="FolderC" destination=""/>
+									</files>
+									<typeDescriptor>
+										<type name="Optional"/>
+									</typeDescriptor>
+								</plugin>
+								<plugin name="D">
+									<description>D</description>
+									<files>
+										<folder source="FolderD" destination=""/>
+									</files>
+									<typeDescriptor>
+										<type name="Optional"/>
+									</typeDescriptor>
+								</plugin>
+							</plugins>
+						</group>
+					</optionalFileGroups>
+				</installStep>
+			</installSteps>
+		</config>
+		""";
 
 	private static string FixturePath => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "ModuleConfig.xml");
 

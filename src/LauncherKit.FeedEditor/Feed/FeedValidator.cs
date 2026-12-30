@@ -198,10 +198,12 @@ public static class FeedValidator
 
 		foreach (var (option, index) in component.Options.Select((x, i) => (x, i)))
 		{
+			var optionLocation = $"{location} › Вариант {Label(option.ModName, index)}";
 			if (!feed.Mods.Any(x => x.Name == option.ModName))
 			{
-				errors.Add($"{location} › Вариант {Label(option.ModName, index)}", "Указанный мод отсутствует в фиде.");
+				errors.Add(optionLocation, "Указанный мод отсутствует в фиде.");
 			}
+			errors.Localized(optionLocation, "Описание", option.Description, optional: true);
 		}
 
 		if (component.Options.Count(x => x.IsDefault) > 1)
@@ -288,8 +290,11 @@ public static class FeedValidator
 			Check(location, "Имя", FeedRules.Required, mod.Name);
 			Check(location, "Путь к логотипу", FeedRules.Required, mod.LogoPath);
 			Localized(location, "Путь к описанию", mod.DescriptionPath);
+			foreach (var (screenshot, index) in mod.ScreenshotPaths.Select((x, i) => (x, i)))
+			{
+				Check(location, $"Скриншот {index + 1}", FeedRules.ScreenshotPath, screenshot);
+			}
 			Localized(location, "Отображаемое имя", mod.DisplayName, optional: true);
-			Localized(location, "Описание варианта", mod.OptionDescription, optional: true);
 
 			// The installed version is looked up among versions and patches, so a version may appear only once in the mod:
 			// duplicates among versions and among patches here, a patch with a mod version below.

@@ -63,6 +63,9 @@ public sealed class ModChoiceOption
 	/// none selected.
 	/// </summary>
 	public bool IsDefault { get; init; }
+
+	/// <summary>Shown in this choice option when installing the modpack, without a trailing period.</summary>
+	public LocalizedText? Description { get; init; }
 }
 
 public sealed class Prerequisite
