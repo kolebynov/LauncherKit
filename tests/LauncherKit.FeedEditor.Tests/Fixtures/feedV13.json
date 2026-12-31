@@ -367,9 +367,10 @@
       "DescriptionPath": {
         "ru": "MDGraphicsLite/MDGraphicsLiteDescription2.md"
       },
-      "OptionDescription": {
-        "ru": "Рекомендуемый вариант. Видеокарта: 4+ ГБ видеопамяти"
-      },
+      "ScreenshotPaths": [
+        "MDGraphicsLite/Screenshots/01.jpg",
+        "MDGraphicsLite/Screenshots/02.jpg"
+      ],
       "IsDiscontinued": false,
       "RequiresNewGame": true,
       "Items": [
@@ -435,9 +436,6 @@
       "LogoPath": "MDGraphicsFull/MDGraphicsFullLogo.jpg",
       "DescriptionPath": {
         "ru": "MDGraphicsFull/MDGraphicsFullDescription.md"
-      },
-      "OptionDescription": {
-        "ru": "Видеокарта: 8+ ГБ видеопамяти"
       },
       "IsDiscontinued": false,
       "RequiresNewGame": true,
@@ -505,9 +503,6 @@
       "DescriptionPath": {
         "ru": "SingleArchive/Description.md"
       },
-      "OptionDescription": {
-        "ru": "Видеокарта: 6+ ГБ видеопамяти"
-      },
       "IsDiscontinued": true,
       "RequiresNewGame": true,
       "Items": [
@@ -542,6 +537,9 @@
       "DisplayName": {
         "ru": "Убежка от Wisp0220"
       },
+      "ScreenshotPaths": [
+        "Mods/WispShelter/Screenshots/Wisp Shelter 1.jpg"
+      ],
       "Items": [
         {
           "ArchiveDownloadInfo": {
@@ -866,15 +864,24 @@
       "Options": [
         {
           "ModName": "MD's Graphics Lite",
-          "IsDefault": true
+          "IsDefault": true,
+          "Description": {
+            "ru": "Рекомендуемый вариант. Видеокарта: 4+ ГБ видеопамяти"
+          }
         },
         {
           "ModName": "MD's Graphics Full",
-          "IsDefault": false
+          "IsDefault": false,
+          "Description": {
+            "ru": "Видеокарта: 8+ ГБ видеопамяти"
+          }
         },
         {
           "ModName": "Single Archive Graphics",
-          "IsDefault": false
+          "IsDefault": false,
+          "Description": {
+            "ru": "Видеокарта: 6+ ГБ видеопамяти"
+          }
         }
       ],
       "Title": {

@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿﻿using System.Buffers;
+using System.Diagnostics;
 using System.Globalization;
 using System.Threading.Channels;
 using LauncherKit.Core.Extensions;
@@ -12,6 +13,11 @@ namespace LauncherKit.Core.Services;
 
 public sealed class SevenZipService : ISevenZipService
 {
+	private const string WindowsAttributeCharacters = "RHS8DAdNTsLCOIEVvX.PUMB";
+	private const string PosixPermissionCharacters = "rwxstST-";
+
+	private static readonly SearchValues<char> InvalidSelectorCharacters = SearchValues.Create("*?\"");
+
 	private readonly IProcessRunner _processRunner;
 	private readonly IDiskSpaceChecker _diskSpaceChecker;
 	private readonly ILogger<SevenZipService> _logger;
@@ -55,11 +61,17 @@ public sealed class SevenZipService : ISevenZipService
 		ArgumentException.ThrowIfNullOrEmpty(archivePath);
 		ArgumentException.ThrowIfNullOrEmpty(destinationDirectory);
 
-		var pathsInArchive = string.Join(' ', entryPathsInArchive.Select(x => $"\"{x}\""));
+		var entries = entryPathsInArchive.ToArray();
+		if (entries.Length == 0 || entries.Any(entry => !IsLiteralEntryPath(entry)))
+		{
+			throw new ArgumentException("Archive entry paths must be nonblank literal paths", nameof(entryPathsInArchive));
+		}
+
+		var pathsInArchive = string.Join(' ', entries.Select(x => $"\"{x}\""));
 		await CheckAvailableDiskSpace(archivePath, destinationDirectory, pathsInArchive, cancellationToken);
 		var command = preserveFullPath ? 'x' : 'e';
 
-		await ExecuteExtractSevenZip($"{command} \"{archivePath}\" -o\"{destinationDirectory}\" {pathsInArchive}",
+		await ExecuteExtractSevenZip($"{command} \"{archivePath}\" -o\"{destinationDirectory}\" -spd {pathsInArchive}",
 			progress, cancellationToken);
 	}
 
@@ -146,10 +158,28 @@ public sealed class SevenZipService : ISevenZipService
 		});
 
 		var isListingContents = false;
-		ArchiveListingLayout? layout = null;
+		string? entryPath = null;
+		long entrySize = 0;
+		var isDirectory = false;
+		var isLink = false;
 
+		void FlushEntry()
+		{
+			if (entryPath is null)
+			{
+				return;
+			}
+
+			channel.Writer.TryWrite(new ArchiveEntry(entryPath, entrySize, isDirectory, isLink));
+			entryPath = null;
+			entrySize = 0;
+			isDirectory = false;
+			isLink = false;
+		}
+
+		var selectorSwitch = pathsInArchive is null ? "" : "-spd ";
 		_ = ExecuteSevenZip(
-			$"l \"{archivePath}\" {pathsInArchive}",
+			$"l -slt {selectorSwitch}\"{archivePath}\" {pathsInArchive}",
 			line =>
 			{
 				if (line == null)
@@ -157,38 +187,124 @@ public sealed class SevenZipService : ISevenZipService
 					return;
 				}
 
-				if (line.StartsWith("----", StringComparison.Ordinal))
+				if (!isListingContents)
 				{
-					isListingContents = !isListingContents;
-					if (layout == null)
+					if (line.StartsWith("----------", StringComparison.Ordinal))
 					{
-						Span<Range> ranges = stackalloc Range[5];
-						line.AsSpan().Split(ranges, ' ', StringSplitOptions.RemoveEmptyEntries);
-						layout = new ArchiveListingLayout
-						{
-							AttributesRange = ranges[1],
-							SizeRange = ranges[2],
-							PathColumnIndex = ranges[4].Start.Value,
-						};
+						isListingContents = true;
 					}
 
 					return;
 				}
 
-				if (isListingContents)
+				if (line.Length == 0)
 				{
-					var lineSpan = line.AsSpan();
-					var size = long.Parse(lineSpan[layout!.SizeRange], CultureInfo.InvariantCulture);
-					var isDirectory = lineSpan[layout.AttributesRange].StartsWith('D');
-					var path = lineSpan[layout.PathColumnIndex..].Trim().ToString();
-					channel.Writer.TryWrite(new ArchiveEntry(path, size, isDirectory));
+					FlushEntry();
+					return;
+				}
+
+				if (line.StartsWith("Path = ", StringComparison.Ordinal))
+				{
+					FlushEntry();
+					entryPath = line["Path = ".Length..];
+				}
+				else if (line.StartsWith("Size = ", StringComparison.Ordinal))
+				{
+					if (long.TryParse(line.AsSpan("Size = ".Length), NumberStyles.None, CultureInfo.InvariantCulture,
+							out var size))
+					{
+						entrySize = size;
+					}
+				}
+				else if (line.StartsWith("Folder = ", StringComparison.Ordinal))
+				{
+					isDirectory |= string.Equals(line["Folder = ".Length..].Trim(), "+", StringComparison.Ordinal);
+				}
+				else if (line.StartsWith("Attributes = ", StringComparison.Ordinal))
+				{
+					ApplyAttributes(line["Attributes = ".Length..], ref isDirectory, ref isLink);
+				}
+				else if (line.StartsWith("Mode = ", StringComparison.Ordinal))
+				{
+					ApplyMetadataToken(line["Mode = ".Length..].Trim(), ref isDirectory, ref isLink);
+				}
+				else if ((line.StartsWith("Symbolic Link = ", StringComparison.Ordinal) ||
+					line.StartsWith("Hard Link = ", StringComparison.Ordinal)) &&
+					!string.IsNullOrWhiteSpace(line[(line.AsSpan().IndexOf('=') + 1)..]))
+				{
+					isLink = true;
 				}
 			},
 			cancellationToken)
-			.ContinueWith(t => channel.Writer.TryComplete(t.Exception?.GetBaseException()), cancellationToken,
-				TaskContinuationOptions.None, TaskScheduler.Current);
+			.ContinueWith(t =>
+			{
+				FlushEntry();
+				channel.Writer.TryComplete(t.Exception?.GetBaseException());
+			}, cancellationToken, TaskContinuationOptions.None, TaskScheduler.Current);
 
 		return channel.Reader.ReadAllAsync(cancellationToken);
+	}
+
+	private static void ApplyAttributes(string value, ref bool isDirectory, ref bool isLink)
+	{
+		foreach (var token in value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+		{
+			ApplyMetadataToken(token, ref isDirectory, ref isLink);
+		}
+	}
+
+	private static void ApplyMetadataToken(string token, ref bool isDirectory, ref bool isLink)
+	{
+		if (token.Length >= 10 && IsPosixModeToken(token))
+		{
+			isDirectory |= token[0] == 'd';
+			isLink |= token[0] == 'l';
+			return;
+		}
+
+		if (token.Length > 0 && token.All(character => WindowsAttributeCharacters.AsSpan().Contains(character)))
+		{
+			isDirectory |= token.AsSpan().Contains('D');
+			isLink |= token.AsSpan().Contains('L');
+		}
+	}
+
+	private static bool IsPosixModeToken(string token)
+	{
+		if (token.Length != 10 ||
+			token[0] is not ('d' or '-' or 'l' or 'b' or 'c' or 'p' or 's' or 'D'))
+		{
+			return false;
+		}
+
+		for (var index = 1; index < token.Length; index++)
+		{
+			if (!PosixPermissionCharacters.AsSpan().Contains(token[index]))
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private static bool IsLiteralEntryPath(string entry)
+	{
+		if (string.IsNullOrWhiteSpace(entry) || entry[0] is '-' or '@' or '"' or '/' or '\\' ||
+			entry.AsSpan().IndexOfAny(InvalidSelectorCharacters) >= 0)
+		{
+			return false;
+		}
+
+		foreach (var character in entry)
+		{
+			if (char.IsControl(character))
+			{
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	private Task ExecuteSevenZip(string arguments, Action<string?> processOutput, CancellationToken cancellationToken)
@@ -200,14 +316,5 @@ public sealed class SevenZipService : ISevenZipService
 		};
 
 		return _processRunner.StartProcessAndAssertSuccess(processStartInfo, true, cancellationToken, processOutput);
-	}
-
-	private sealed class ArchiveListingLayout
-	{
-		public required Range AttributesRange { get; init; }
-
-		public required Range SizeRange { get; init; }
-
-		public required int PathColumnIndex { get; init; }
 	}
 }

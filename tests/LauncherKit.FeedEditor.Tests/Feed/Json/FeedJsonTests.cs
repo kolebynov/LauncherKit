@@ -25,6 +25,69 @@ public sealed class FeedJsonTests
 	}
 
 	[Test]
+	public void Serialize_ModScreenshotPaths_PreservesOrderAndLauncherReadsThem()
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		var paths = new[] { "Screenshots/Второй.jpg", "Screenshots/first.png", "Screenshots/first.png" };
+		feed.Mods[0].ScreenshotPaths.Clear();
+		feed.Mods[0].ScreenshotPaths.AddRange(paths);
+
+		// Act
+		var result = JsonNode.Parse(FeedJson.Serialize(feed))!;
+		var runtimeFeed = JsonSerializer.Deserialize(result.ToJsonString(), SourceGeneratedJsonContext.Default.FeedData)!;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(result["Mods"]![0]!["ScreenshotPaths"]!.AsArray().Select(x => x!.GetValue<string>()), Is.EqualTo(paths));
+			Assert.That(runtimeFeed.Mods[0].ScreenshotPaths, Is.EqualTo(paths));
+		});
+	}
+
+	[TestCase("", TestName = "Serialize_ModWithoutScreenshotPaths_ReadsEmptyAndOmitsField")]
+	[TestCase(""", "ScreenshotPaths": null""", TestName = "Serialize_ModWithNullScreenshotPaths_ReadsEmptyAndOmitsField")]
+	[TestCase(""", "ScreenshotPaths": []""", TestName = "Serialize_ModWithEmptyScreenshotPaths_OmitsField")]
+	public void Serialize_ModScreenshotPaths_MissingNullOrEmptyOmitsField(string screenshotPaths)
+	{
+		// Arrange
+		var json = $$"""
+			{ "Mods": [{ "Name": "M", "LogoPath": "l", "DescriptionPath": {"ru":"d"}{{screenshotPaths}} }] }
+			""";
+
+		// Act
+		var feed = FeedJson.Deserialize(json);
+		var result = JsonNode.Parse(FeedJson.Serialize(feed))!;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(feed.Mods[0].ScreenshotPaths, Is.Empty);
+			Assert.That(result["Mods"]![0]!.AsObject().ContainsKey("ScreenshotPaths"), Is.False);
+		});
+	}
+
+	[Test]
+	public void Serialize_ModScreenshotPaths_KeepsUnknownProperties()
+	{
+		// Arrange
+		var json = """
+			{ "Mods": [{ "Name": "M", "LogoPath": "l", "DescriptionPath": {"ru":"d"},
+				"ScreenshotPaths": ["Shots/1.png"], "FutureScreenshotFlag": true }] }
+			""";
+
+		// Act
+		var result = JsonNode.Parse(FeedJson.Serialize(FeedJson.Deserialize(json)))!;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(result["Mods"]![0]!["ScreenshotPaths"]![0]!.GetValue<string>(), Is.EqualTo("Shots/1.png"));
+			Assert.That(result["Mods"]![0]!["FutureScreenshotFlag"]!.GetValue<bool>(), Is.True);
+		});
+	}
+
+	[Test]
 	public void Serialize_BetaRolesAndSponsorBeta_LauncherReadsRoleIdsAndFlag()
 	{
 		// Arrange
@@ -117,7 +180,11 @@ public sealed class FeedJsonTests
 				{
 					Id = "graph-pack", Kind = InstallComponentKind.ModChoice, Title = Text("Графпак"), Description = Text("Выбор"),
 					SupportedModpackVersion = "[3.1.0, )", Order = 1,
-					Options = { new ModChoiceOptionModel { ModName = "Graph pack", IsDefault = true }, new ModChoiceOptionModel { ModName = "Mod" } },
+					Options =
+					{
+						new ModChoiceOptionModel { ModName = "Graph pack", IsDefault = true, Description = Text("8 GB") },
+						new ModChoiceOptionModel { ModName = "Mod" },
+					},
 				},
 			},
 			Mods =
@@ -129,7 +196,6 @@ public sealed class FeedJsonTests
 					DisplayName = Text("Графпак"),
 					LogoPath = "gp.jpg",
 					DescriptionPath = Text("gp.md"),
-					OptionDescription = Text("8 GB"),
 					IsDiscontinued = true,
 					RequiresNewGame = true,
 					Items =
@@ -513,6 +579,15 @@ public sealed class FeedJsonTests
 			DefaultLanguage = "ru",
 			SkyrimDownloadInfo = new DownloadInfoModel { S3Path = "Skyrim.7z", Hash = "  " },
 			Launchers = { new LauncherModel { Version = "1.0.0", DownloadInfo = new DownloadInfoModel { S3Path = "l.exe" }, ChangelogPath = null } },
+			InstallComponents =
+			{
+				new InstallComponentModel
+				{
+					Id = "c", Kind = InstallComponentKind.ModChoice, Title = Text("Выбор"), Description = Text("Описание"),
+					SupportedModpackVersion = "[1.0.0, )",
+					Options = { new ModChoiceOptionModel { ModName = "M", Description = null } },
+				},
+			},
 			Mods = { new ModModel { Name = "M", DisplayName = null } },
 		};
 
@@ -526,6 +601,7 @@ public sealed class FeedJsonTests
 			Assert.That(result["Launchers"]![0]!.AsObject().ContainsKey("ChangelogPath"), Is.False);
 			Assert.That(result["Mods"]![0]!.AsObject().ContainsKey("DisplayName"), Is.False);
 			Assert.That(result["Mods"]![0]!.AsObject().ContainsKey("OptionDescription"), Is.False);
+			Assert.That(result["InstallComponents"]![0]!["Options"]![0]!.AsObject().ContainsKey("Description"), Is.False);
 		});
 	}
 

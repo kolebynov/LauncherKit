@@ -70,6 +70,9 @@ public sealed partial class ModCardViewModel : BaseActivatableViewModel
 
 	public Uri DescriptionUri { get; }
 
+	/// <summary>Feed-relative screenshot image paths shown in the mod's gallery, in display order; <see langword="null"/> when none.</summary>
+	public IReadOnlyList<string>? ScreenshotPaths { get; }
+
 	public bool InstallRequiresNewGame => _mod.RequiresNewGame && !IsInstalled;
 	public bool UninstallRequiresNewGame => _mod.RequiresNewGame;
 
@@ -88,6 +91,7 @@ public sealed partial class ModCardViewModel : BaseActivatableViewModel
 		Name = mod.ResolveDisplayName();
 		LogoUri = feedUtils.GetUri(mod.LogoPath);
 		DescriptionUri = feedUtils.GetUri(mod.DescriptionPath.Resolve());
+		ScreenshotPaths = mod.ScreenshotPaths;
 		InstallCommand = new AsyncRelayCommand(Install,
 			() => IsAvailable && (!IsInstalled || IsUpdateAvailable) && !_isModQueued && !UninstallCommand!.IsRunning);
 		UninstallCommand = new AsyncRelayCommand(Uninstall,

@@ -10,7 +10,7 @@ using NuGet.Versioning;
 namespace LauncherKit.FeedEditor.Tests.Feed.Json;
 
 [TestFixture]
-public sealed class FeedV12ContractTests
+public sealed class FeedV13ContractTests
 {
 	[Test]
 	public void Serialize_Fixture_WritesGenericNamesComponentsAndPrerequisites()
@@ -26,6 +26,11 @@ public sealed class FeedV12ContractTests
 			Assert.That(result["InstallComponents"]![0]!["DefaultChoice"], Is.Null);
 			Assert.That(result["InstallComponents"]![0]!["Options"]![0]!["ModName"]!.GetValue<string>(), Is.EqualTo("MD's Graphics Lite"));
 			Assert.That(result["InstallComponents"]![0]!["Options"]![0]!["IsDefault"]!.GetValue<bool>(), Is.True);
+			Assert.That(result["InstallComponents"]![0]!["Options"]![0]!["Description"]!["ru"]!.GetValue<string>(),
+				Is.EqualTo("Рекомендуемый вариант. Видеокарта: 4+ ГБ видеопамяти"));
+			Assert.That(result["Mods"]![0]!.AsObject().ContainsKey("OptionDescription"), Is.False);
+			Assert.That(result["Mods"]![0]!["ScreenshotPaths"]!.AsArray().Select(x => x!.GetValue<string>()),
+				Is.EqualTo(new[] { "MDGraphicsLite/Screenshots/01.jpg", "MDGraphicsLite/Screenshots/02.jpg" }));
 			Assert.That(result["ModCategories"]![0]!["Id"]!.GetValue<string>(), Is.EqualTo("graph-packs"));
 			Assert.That(result["Mods"]![0]!["CategoryId"]!.GetValue<string>(), Is.EqualTo("graph-packs"));
 			Assert.That(result["InstallComponents"]![1]!["Kind"]!.GetValue<string>(), Is.EqualTo("Mod"));
@@ -42,7 +47,7 @@ public sealed class FeedV12ContractTests
 		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
 		feed.Mods[0].DisplayName = new Dictionary<string, string> { ["ru"] = "Мод", ["en"] = "Mod" };
 		feed.Mods[0].DescriptionPath["en"] = "Mods/description.en.md";
-		feed.Mods[0].OptionDescription = new Dictionary<string, string> { ["ru"] = "4+ ГБ", ["en"] = "4 GB VRAM" };
+		feed.InstallComponents[0].Options[0].Description = new Dictionary<string, string> { ["ru"] = "4+ ГБ", ["en"] = "4 GB VRAM" };
 		feed.ModCategories[0].Title["en"] = "Graphics packs";
 		feed.ModCategories[0].Description = new Dictionary<string, string> { ["ru"] = "[Boosty](gp.png)", ["en"] = "[Boosty EN](gp.png)" };
 		feed.ModpackChangelogs[0].Path["en"] = "Changelogs/modpack.en.md";
@@ -57,7 +62,10 @@ public sealed class FeedV12ContractTests
 			Assert.That(launcher["DefaultLanguage"]!.GetValue<string>(), Is.EqualTo("ru"));
 			Assert.That(JsonNode.DeepEquals(launcher["Mods"]![0]!["DisplayName"], editor["Mods"]![0]!["DisplayName"]), Is.True);
 			Assert.That(JsonNode.DeepEquals(launcher["Mods"]![0]!["DescriptionPath"], editor["Mods"]![0]!["DescriptionPath"]), Is.True);
-			Assert.That(JsonNode.DeepEquals(launcher["Mods"]![0]!["OptionDescription"], editor["Mods"]![0]!["OptionDescription"]), Is.True);
+			Assert.That(JsonNode.DeepEquals(launcher["Mods"]![0]!["ScreenshotPaths"], editor["Mods"]![0]!["ScreenshotPaths"]), Is.True);
+			Assert.That(JsonNode.DeepEquals(launcher["InstallComponents"]![0]!["Options"]![0]!["Description"],
+				editor["InstallComponents"]![0]!["Options"]![0]!["Description"]), Is.True);
+			Assert.That(editor["Mods"]![0]!.AsObject().ContainsKey("OptionDescription"), Is.False);
 			foreach (var field in new[] { "CategoryId", "IsDiscontinued", "RequiresNewGame" })
 			{
 				Assert.That(JsonNode.DeepEquals(launcher["Mods"]![0]![field], editor["Mods"]![0]![field]), Is.True, $"Mod {field}");
@@ -139,16 +147,55 @@ public sealed class FeedV12ContractTests
 	}
 
 	[Test]
+	public void Serialize_ModScreenshotPaths_LauncherReadsOrderedListAndOmitsEmpty()
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		var paths = new[] { "Mods/Shots/b.png", "Mods/Shots/a.jpg" };
+		feed.Mods[0].ScreenshotPaths.Clear();
+		feed.Mods[0].ScreenshotPaths.AddRange(paths);
+		Assert.That(FeedValidator.Validate(feed), Is.Empty);
+
+		// Act
+		var editorJson = FeedJson.Serialize(feed);
+		var runtimeFeed = JsonSerializer.Deserialize(editorJson, SourceGeneratedJsonContext.Default.FeedData)!;
+		var launcher = JsonNode.Parse(JsonSerializer.Serialize(runtimeFeed, SourceGeneratedJsonContext.Default.FeedData))!;
+		var editor = JsonNode.Parse(editorJson)!;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(runtimeFeed.Mods[0].ScreenshotPaths, Is.EqualTo(paths));
+			Assert.That(JsonNode.DeepEquals(launcher["Mods"]![0]!["ScreenshotPaths"], editor["Mods"]![0]!["ScreenshotPaths"]), Is.True);
+		});
+
+		// Act: an empty list is omitted and reads as none
+		feed.Mods[0].ScreenshotPaths.Clear();
+		var omittedJson = FeedJson.Serialize(feed);
+		var omittedRuntime = JsonSerializer.Deserialize(omittedJson, SourceGeneratedJsonContext.Default.FeedData)!;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(JsonNode.Parse(omittedJson)!["Mods"]![0]!.AsObject().ContainsKey("ScreenshotPaths"), Is.False);
+			Assert.That(omittedRuntime.Mods[0].ScreenshotPaths ?? [], Is.Empty);
+		});
+	}
+
+	[Test]
 	public void Clone_LocalizedComponent_DoesNotShareLanguageMaps()
 	{
 		var original = FeedJson.Deserialize(FeedFixtures.StoredFeedJson()).InstallComponents[0];
 		var clone = FeedJson.Clone(original);
 		clone.Title["en"] = "Changed title";
 		clone.Description["en"] = "Changed description";
+		((Dictionary<string, string>)clone.Options[0].Description!)["en"] = "Changed option description";
 		Assert.Multiple(() =>
 		{
 			Assert.That(original.Title["en"], Is.EqualTo("Graphics pack"));
 			Assert.That(original.Description["en"], Is.EqualTo("Install a graphics pack."));
+			Assert.That(original.Options[0].Description!["ru"], Is.EqualTo("Рекомендуемый вариант. Видеокарта: 4+ ГБ видеопамяти"));
+			Assert.That(original.Options[0].Description!.ContainsKey("en"), Is.False);
 		});
 	}
 
@@ -202,6 +249,17 @@ public sealed class FeedV12ContractTests
 	}
 
 	[Test]
+	public void Serialize_ModChoiceOptionWithoutDescription_ValidatesAndOmitsField()
+	{
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		feed.InstallComponents[0].Options[0].Description = null;
+
+		Assert.That(FeedValidator.Validate(feed), Is.Empty);
+		var result = JsonNode.Parse(FeedJson.Serialize(feed))!;
+		Assert.That(result["InstallComponents"]![0]!["Options"]![0]!.AsObject().ContainsKey("Description"), Is.False);
+	}
+
+	[Test]
 	public void Validate_EmptyOptionalLocalizedMap_IsNotEquivalentToAbsentMap()
 	{
 		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
@@ -239,6 +297,7 @@ public sealed class FeedV12ContractTests
 
 	[TestCase("mod-display-name")]
 	[TestCase("launcher-changelog")]
+	[TestCase("option-description")]
 	public void Validate_WhitespaceOptionalTranslation_ReportsErrorInsteadOfOmittingIt(string field)
 	{
 		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
@@ -310,7 +369,7 @@ public sealed class FeedV12ContractTests
 					feed.Mods[0].DisplayName = values;
 					break;
 				case "option-description":
-					feed.Mods[0].OptionDescription = values;
+					feed.InstallComponents[0].Options[0].Description = values;
 					break;
 				case "category-description":
 					feed.ModCategories[0].Description = values;

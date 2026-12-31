@@ -21,6 +21,109 @@ public sealed class FeedValidatorTests
 	}
 
 	[Test]
+	public void Validate_ModScreenshotPaths_AcceptsSafeRelativeBucketKeys()
+	{
+		// Arrange
+		var feed = FeedWithModSteps();
+		feed.Mods[0].ScreenshotPaths.AddRange([
+			"Screenshots/01.jpg",
+			"Screenshots/02.png",
+			"Mods/Мой мод/Снимок 1.png",
+			"Screenshots/a%20b.png",
+			"Shots/a:b.png",
+		]);
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.That(result, Is.Empty);
+	}
+
+	[TestCase("")]
+	[TestCase(" ")]
+	[TestCase(" /x.png")]
+	[TestCase("x.png ")]
+	[TestCase("/absolute.png")]
+	[TestCase("//server/share.png")]
+	[TestCase("\\rooted.png")]
+	[TestCase("folder\\x.png")]
+	[TestCase("C:/drive.png")]
+	[TestCase("C:shots.png")]
+	[TestCase("https://example.test/x.png")]
+	[TestCase("http:shots/a.png")]
+	[TestCase("http%3Ashots/a.png")]
+	[TestCase("file:///C:/shot.png")]
+	[TestCase("data:image/png;base64,AAAA")]
+	[TestCase("../escape.png")]
+	[TestCase("folder/../escape.png")]
+	[TestCase("folder/./x.png")]
+	[TestCase("folder//x.png")]
+	[TestCase("folder/x.png?query=1")]
+	[TestCase("folder/x.png#fragment")]
+	[TestCase("folder/x%3f.png")]
+	[TestCase("folder/x%23.png")]
+	[TestCase("folder/%2e%2e/escape.png")]
+	[TestCase("folder/%252e%252e/escape.png")]
+	[TestCase("folder/%2f.png")]
+	[TestCase("folder/%5c.png")]
+	[TestCase("folder/%2F.png")]
+	[TestCase("folder/%00.png")]
+	[TestCase("folder/a%25b.png")]
+	[TestCase("folder/%zz.png")]
+	[TestCase("folder/%2.png")]
+	[TestCase("folder/%2520.png")]
+	[TestCase("folder/ x.png")]
+	[TestCase("folder/x.png ")]
+	public void Validate_ModScreenshotPathUnsafe_ReportsIndexedError(string screenshotPath)
+	{
+		// Arrange
+		var feed = FeedWithModSteps();
+		feed.Mods[0].ScreenshotPaths.Add("Screenshots/ok.png");
+		feed.Mods[0].ScreenshotPaths.Add(screenshotPath);
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(result.Select(x => x.Location), Is.EqualTo(new[] { "Мод M › Скриншот 2" }));
+			Assert.That(result.Select(x => x.Message), Has.All.Not.Empty);
+		});
+	}
+
+	[Test]
+	public void Validate_ModScreenshotPathWithRawControlCharacter_ReportsIndexedError()
+	{
+		// Arrange
+		var feed = FeedWithModSteps();
+		feed.Mods[0].ScreenshotPaths.Add("Screenshots/ok.png");
+		feed.Mods[0].ScreenshotPaths.Add("folder/x\u0001.png");
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.That(result.Select(x => x.Location), Is.EqualTo(new[] { "Мод M › Скриншот 2" }));
+	}
+
+	[Test]
+	public void Validate_ModScreenshotPaths_ReportsEachInvalidIndexInOrder()
+	{
+		// Arrange
+		var feed = FeedWithModSteps();
+		feed.Mods[0].ScreenshotPaths.AddRange(["Screenshots/ok.png", "", "..", "bad?x"]);
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.That(result.Select(x => x.Location),
+			Is.EqualTo(new[] { "Мод M › Скриншот 2", "Мод M › Скриншот 3", "Мод M › Скриншот 4" }));
+	}
+
+	[Test]
 	public void Validate_ValuesTheLauncherCannotParse_ReportsEachWithLocation()
 	{
 		// Arrange
@@ -444,6 +547,54 @@ public sealed class FeedValidatorTests
 			"Мод «MD's Graphics Lite» предложен больше одного раза.",
 			"Указанный мод отсутствует в фиде.",
 		}));
+	}
+
+	[Test]
+	public void Validate_ModChoiceOptionWithoutDescription_ReturnsNoErrors()
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		feed.InstallComponents[0].Options[0].Description = null;
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.That(result, Is.Empty);
+	}
+
+	[Test]
+	public void Validate_ModChoiceOptionDescriptionMissingDefaultLanguage_ReportsOptionDescription()
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		feed.InstallComponents[0].Options[0].Description = new Dictionary<string, string> { ["en"] = "Only English" };
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.That(result, Is.EqualTo(new[]
+		{
+			new FeedValidationError("Компонент graph-pack › Вариант MD's Graphics Lite › Описание",
+				"Нужен перевод для языка по умолчанию «ru»."),
+		}));
+	}
+
+	[Test]
+	public void Validate_ModChoiceOptionDescriptionBlankTranslation_ReportsOptionLanguage()
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		feed.InstallComponents[0].Options[0].Description =
+			new Dictionary<string, string>(feed.InstallComponents[0].Options[0].Description!) { ["en"] = " " };
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.That(result.Select(error => error.Location),
+			Does.Contain("Компонент graph-pack › Вариант MD's Graphics Lite › Описание › en"));
 	}
 
 	[Test]

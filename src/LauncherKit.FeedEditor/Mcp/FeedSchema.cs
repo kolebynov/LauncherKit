@@ -18,6 +18,7 @@ public static class FeedSchema
 
 	private static readonly (Type Owner, string Property)[] NonEmptyArrays =
 	[
+		(typeof(ModModel), nameof(ModModel.ScreenshotPaths)),
 		(typeof(ModInstallStepModel), nameof(ModInstallStepModel.Actions)),
 		(typeof(SelectChoicesAction), nameof(SelectChoicesAction.Steps)),
 		(typeof(ChoiceStepModel), nameof(ChoiceStepModel.Options)),
@@ -382,6 +383,12 @@ public static class FeedSchema
 				ValidateObject(fields, schema);
 				return;
 			case "array" when value is JsonArray items:
+				if (schema["minItems"] is JsonValue minItems && items.Count < minItems.GetValue<int>())
+				{
+					throw new ArgumentException(
+						$"{value.GetPath()} must contain at least {minItems.GetValue<int>()} item(s).");
+				}
+
 				for (var i = 0; i < items.Count; i++)
 				{
 					Validate(items[i] ?? throw new ArgumentException($"{items.GetPath()}[{i}] cannot be null."), schema["items"]!);

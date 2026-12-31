@@ -1,12 +1,11 @@
-﻿using FomodInstaller.Scripting.XmlScript;
-
-namespace LauncherKit.Core.Fomod;
+﻿namespace LauncherKit.Core.Fomod;
 
 public interface IFomodInstaller
 {
 	string Title { get; }
 
-	IEnumerable<InstallStep> InstallSteps { get; }
+	/// <summary>The script's option groups as choice pages, with prepared option previews.</summary>
+	FomodChoices Choices { get; }
 
 	/// <summary>
 	/// Installs the selected options: extracts them from the archive, reporting that to <paramref name="extractionProgress"/>

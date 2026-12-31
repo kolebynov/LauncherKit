@@ -153,6 +153,25 @@ public class FileSystemUtils : IFileSystemUtils
 	public Task<string> ReadAllText(string path, CancellationToken cancellationToken) =>
 		File.ReadAllTextAsync(path, cancellationToken);
 
+	public Task<byte[]> ReadAllBytes(string path, CancellationToken cancellationToken) =>
+		File.ReadAllBytesAsync(path, cancellationToken);
+
+	public async Task<byte[]> ReadAllBytes(string path, int maxLength, CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxLength);
+		await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 0,
+			FileOptions.Asynchronous | FileOptions.SequentialScan);
+		var length = stream.Length;
+		if (length > maxLength)
+		{
+			throw new InvalidDataException($"File '{path}' is {length} bytes, exceeding the {maxLength}-byte limit");
+		}
+
+		var bytes = new byte[(int)length];
+		await stream.ReadExactlyAsync(bytes, cancellationToken);
+		return bytes;
+	}
+
 	public IEnumerable<string> ReadLines(string path, Encoding? encoding = null) =>
 		encoding is null ? File.ReadLines(path) : File.ReadLines(path, encoding);
 
@@ -192,6 +211,9 @@ public class FileSystemUtils : IFileSystemUtils
 			return null;
 		}
 	}
+
+	public bool IsReparsePoint(string path) =>
+		(File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
 
 	public string GetFullPath(string path, string basePath) => Path.GetFullPath(path, basePath);
 

@@ -188,6 +188,58 @@ public sealed class ModpackComponentChoicesTests
 	}
 
 	[Test]
+	public void Steps_ModChoiceOffers_CopyFeedMarkdownPathToAvailableDisabledAndNoneOptions()
+	{
+		// Arrange
+		var liteTask = CreateAppTask("Lite");
+		var sut = new ModpackComponentChoices(
+			CreateOffer([
+					new ModComponentOption("Lite", "Слабая видеокарта", liteTask, [], IsDefault: true, FeedMarkdownPath: "Lite.md"),
+					new ModComponentOption("Full", null, null, [], FeedMarkdownPath: "Full.md"),
+				], CreateEnglishVoices([]), new ModpackComponentsSelection()),
+			_ => 0);
+
+		// Act
+		var options = sut.Steps[0].Options;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(options.Select(x => x.FeedMarkdownPath), Is.EqualTo(new[] { "Lite.md", "Full.md", null }));
+			Assert.That(options.Select(x => x.IsAvailable), Is.EqualTo(new[] { true, false, true }));
+			Assert.That(options[0].Description.Value, Is.EqualTo(new ChoiceText.ComponentOptionDescription("Lite", "Слабая видеокарта", 0)));
+			Assert.That(sut.Steps[1].Options.Select(x => x.FeedMarkdownPath), Is.EqualTo(new[] { (string?)null, null }));
+		});
+	}
+
+	[Test]
+	public void Steps_ModChoiceOffers_CopyScreenshotPathsAndNoneOptionHasNone()
+	{
+		// Arrange
+		var liteShots = new[] { "Shots/Lite1.png", "Shots/Lite2.jpg" };
+		var fullShots = new[] { "Shots/Full.png" };
+		var sut = new ModpackComponentChoices(
+			CreateOffer([
+					new ModComponentOption("Lite", null, CreateAppTask("Lite"), [], IsDefault: true, ScreenshotPaths: liteShots),
+					new ModComponentOption("Full", null, null, [], ScreenshotPaths: fullShots),
+				], CreateEnglishVoices([]), new ModpackComponentsSelection()),
+			_ => 0);
+
+		// Act
+		var options = sut.Steps[0].Options;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(options, Has.Count.EqualTo(3));
+			Assert.That(options[0].ScreenshotPaths, Is.SameAs(liteShots));
+			Assert.That(options[1].ScreenshotPaths, Is.SameAs(fullShots));
+			Assert.That(options[2].ScreenshotPaths, Is.Null);
+			Assert.That(sut.Steps[1].Options.Select(x => x.ScreenshotPaths), Is.All.Null);
+		});
+	}
+
+	[Test]
 	[SetUICulture("en-US")]
 	public void Steps_DeclaredModComponent_UsesLocalizedFeedPromptAndStoresTaskUnderDeclaredId()
 	{

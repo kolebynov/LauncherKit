@@ -349,12 +349,44 @@ public sealed class ModCardViewModelTests
 		strings.Verify(x => x[DesktopStrings.OtherModInstalled, It.IsAny<object[]>()], Times.Once);
 	}
 
-	private static ModFeedData Mod(string name, string supportedVersion = "[3.0.0, 4.0.0)", bool requiresNewGame = false) => new()
+	[Test]
+	public void ScreenshotPaths_AreExposedByReferenceWithoutUiRequests()
+	{
+		// Arrange
+		using var context = new CardContext();
+		var screenshots = new[] { "Shots/1.png", "Shots/2.jpg" };
+		var mod = Mod("Example", screenshotPaths: screenshots);
+
+		// Act
+		var sut = context.Card(mod);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.ScreenshotPaths, Is.SameAs(screenshots));
+			context.FeedUtils.Verify(x => x.GetUri("Example.png"), Times.Once);
+			context.FeedUtils.Verify(x => x.GetUri("Example.md"), Times.Once);
+			context.FeedUtils.Verify(x => x.GetUri(It.IsAny<string>()), Times.Exactly(2));
+		});
+	}
+
+	[Test]
+	public void ScreenshotPaths_ModWithoutScreenshots_IsNull()
+	{
+		using var context = new CardContext();
+		var sut = context.Card(Mod("Example"));
+
+		Assert.That(sut.ScreenshotPaths, Is.Null);
+	}
+
+	private static ModFeedData Mod(string name, string supportedVersion = "[3.0.0, 4.0.0)", bool requiresNewGame = false,
+		IReadOnlyList<string>? screenshotPaths = null) => new()
 	{
 		Name = name,
 		CategoryId = "mods",
 		LogoPath = $"{name}.png",
 		DescriptionPath = new() { ["ru"] = $"{name}.md" },
+		ScreenshotPaths = screenshotPaths,
 		RequiresNewGame = requiresNewGame,
 		Items =
 		[
@@ -377,6 +409,7 @@ public sealed class ModCardViewModelTests
 		private readonly Mock<IFeedUtils> _feedUtils = new(MockBehavior.Strict);
 
 		public Mock<IInstallationService> Installations { get; } = new(MockBehavior.Strict);
+		public Mock<IFeedUtils> FeedUtils => _feedUtils;
 		public Dictionary<ModFeedData, ModInstallState> States { get; } = [];
 
 		public CardContext()

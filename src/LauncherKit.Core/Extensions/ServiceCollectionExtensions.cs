@@ -78,6 +78,8 @@ public static class ServiceCollectionExtensions
 		services.AddS3HttpClient(AppConstants.S3HttpClient)
 			.AddHttpMessageHandler(() => new ResponseBufferingHandler());
 		services.AddS3HttpClient(AppConstants.S3DownloadHttpClient);
+		services.AddS3HttpClient(AppConstants.ScreenshotHttpClient, allowAutoRedirect: false,
+			maxResponseBodyBytes: FeedScreenshotLoader.MaxEncodedBytes);
 
 		services.AddConfiguredScopeInitializer<LegacyPartialDownloadsInitializer>();
 		services.AddConfiguredScopeInitializer<CleanupOldDataInitializer>();
@@ -142,6 +144,7 @@ public static class ServiceCollectionExtensions
 		services.TryAddSingleton<IDiscordApiClient, DiscordApiClient>();
 		services.TryAddSingleton<IDiscordOAuthClient, DiscordOAuthClient>();
 		services.TryAddSingleton<IFeedUtils, FeedUtils>();
+		services.TryAddSingleton<IFeedScreenshotLoader, FeedScreenshotLoader>();
 		services.TryAddSingleton<FileIniDataParser>();
 		services.TryAddSingleton<IFileSourceDownloader, FileSourceDownloader>();
 		services.TryAddSingleton<IFileSystemUtils, FileSystemUtils>();
@@ -274,7 +277,8 @@ public static class ServiceCollectionExtensions
 		return services;
 	}
 
-	private static IHttpClientBuilder AddS3HttpClient(this IServiceCollection services, string name)
+	private static IHttpClientBuilder AddS3HttpClient(this IServiceCollection services, string name,
+		bool allowAutoRedirect = true, long? maxResponseBodyBytes = null)
 	{
 		var clientBuilder = services.AddHttpClient(name);
 		clientBuilder
@@ -286,7 +290,7 @@ public static class ServiceCollectionExtensions
 			.UseSocketsHttpHandler((h, _) =>
 			{
 				h.AutomaticDecompression = DecompressionMethods.None;
-				h.AllowAutoRedirect = true;
+				h.AllowAutoRedirect = allowAutoRedirect;
 				h.EnableMultipleHttp2Connections = true;
 				h.MaxConnectionsPerServer = int.MaxValue;
 			})
@@ -296,6 +300,11 @@ public static class ServiceCollectionExtensions
 				var shouldHandle = retryOptions.ShouldHandle;
 				retryOptions.ShouldHandle = arguments =>
 				{
+					if (arguments.Outcome.Exception is HttpRequestException { HttpRequestError: HttpRequestError.ConfigurationLimitExceeded })
+					{
+						return ValueTask.FromResult(false);
+					}
+
 					var httpRequestKey = new ResiliencePropertyKey<HttpRequestMessage>("Resilience.Http.RequestMessage");
 					if (arguments.Outcome.Result is not { } response ||
 					    !arguments.Context.Properties.TryGetValue(httpRequestKey, out var request))
@@ -312,6 +321,12 @@ public static class ServiceCollectionExtensions
 					.AddTimeout(GetTimeoutOptions())
 					.AddRetry(retryOptions);
 			});
+		if (maxResponseBodyBytes is { } maxBytes)
+		{
+			// Registered after the resilience handler, so it sits inside the pipeline and the timeout covers the body.
+			clientBuilder.AddHttpMessageHandler(() => new ResponseBufferingHandler(maxBytes));
+		}
+
 		return clientBuilder;
 	}
 

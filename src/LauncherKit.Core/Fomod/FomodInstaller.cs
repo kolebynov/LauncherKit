@@ -20,17 +20,18 @@ public sealed class FomodInstaller : IFomodInstaller
 
 	public string Title => _fomodScript.HeaderInfo.Title;
 
-	public IEnumerable<InstallStep> InstallSteps => _fomodScript.InstallSteps;
+	public FomodChoices Choices { get; }
 
 	public FomodInstaller(ISevenZipService sevenZipService, ITempStorageService tempStorageService, ILogger<FomodInstaller> logger,
-		IFileSystemUtils fileSystemUtils, IComparer<string> pathComparer, XmlScript fomodScript, string archivePath,
-		string modOrganizerDirectory, string modName)
+		IFileSystemUtils fileSystemUtils, IComparer<string> pathComparer, XmlScript fomodScript, FomodChoices choices,
+		string archivePath, string modOrganizerDirectory, string modName)
 	{
 		_sevenZipService = sevenZipService;
 		_tempStorageService = tempStorageService;
 		_logger = logger;
 		_pathComparer = pathComparer;
 		_fomodScript = fomodScript;
+		Choices = choices;
 		_archivePath = archivePath;
 		_modOrganizerDirectory = modOrganizerDirectory;
 		_modName = modName;
@@ -47,12 +48,17 @@ public sealed class FomodInstaller : IFomodInstaller
 			configuredInstallSteps.Select(x => $"{x.Step.Name}: {string.Join(',', x.SelectedOptions.Select(y => y.Name))}"));
 		_logger.LogInformation("Installing FOMOD.\n{InstalledSteps}", configuredInstallStepsStr);
 
-		using var tempDirectoryHandle = _tempStorageService.CreateTempDirectory();
-		var tempDirectory = tempDirectoryHandle.Path;
 		var dirsToExtract = GetDirsToExtract(_fomodScript.RequiredInstallFiles)
 			.Concat(GetDirsToExtract(configuredInstallSteps
 				.SelectMany(step => step.SelectedOptions.SelectMany(option => option.Files))))
 			.ToArray();
+		if (dirsToExtract.Length == 0)
+		{
+			throw new NotSupportedException("No folders to install");
+		}
+
+		using var tempDirectoryHandle = _tempStorageService.CreateTempDirectory();
+		var tempDirectory = tempDirectoryHandle.Path;
 		_logger.LogInformation("Extracting {Count} directories from archive", dirsToExtract.Length);
 		await _sevenZipService.ExtractEntriesFromArchive(dirsToExtract, _archivePath, tempDirectory, true, extractionProgress,
 			cancellationToken);
@@ -89,7 +95,18 @@ public sealed class FomodInstaller : IFomodInstaller
 					throw new NotSupportedException("Destination is not supported");
 				}
 
-				return x.Source;
+				if (string.IsNullOrWhiteSpace(x.Source))
+				{
+					throw new NotSupportedException("Source is required");
+				}
+
+				if (!FomodArchivePath.TryNormalizeRelative(x.Source, out var normalizedSource,
+					allowTrailingDirectorySeparator: true))
+				{
+					throw new NotSupportedException("Source must be a literal archive-relative path");
+				}
+
+				return normalizedSource;
 			});
 	}
 }

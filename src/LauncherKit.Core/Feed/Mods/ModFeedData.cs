@@ -19,8 +19,12 @@ public sealed class ModFeedData
 
 	public required LocalizedText DescriptionPath { get; init; }
 
-	/// <summary>Shown in the mod's option of the modpack installation, without a trailing period.</summary>
-	public LocalizedText? OptionDescription { get; init; }
+	/// <summary>
+	/// Feed-relative screenshot image paths shown in the mod card and inherited by modpack choice options, in display
+	/// order; <see langword="null"/> when the mod declares none. The editor rejects unsafe paths; the runtime never
+	/// requests them and image failures do not affect the mod or installation.
+	/// </summary>
+	public IReadOnlyList<string>? ScreenshotPaths { get; init; }
 
 	/// <summary>
 	/// Whether the mod gets no new versions: it is offered only to modpack versions its existing versions support, while

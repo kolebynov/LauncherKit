@@ -17,7 +17,7 @@ generated files. It references kit projects and `msbuild/LauncherKit.Product.pro
 | `SampleLauncher.Product.props` | The sample's own identity: `SAMPLE_LAUNCHER_` prefix, `SampleLauncher.App.exe`, the `HKEY_CURRENT_USER\Software\LauncherKit Sample\Sample Launcher` registry key. |
 | `src/SampleLauncher.App` | The app. It has one plain Avalonia window with Home, Tasks and Downloads buttons, a view registry, a yes/no `IDialogService` and a root directory manager whose root is the parent of the working directory. The window is the `INotificationManagerProvider`, and `App.axaml` holds the `AppNotification` toast template (`NotificationTitle`, `NotificationMessage`). |
 | `src/SampleLauncher.App/SampleLaunchHandler.cs` | The single-instance `ILaunchHandler`: for every later launch (not its own first launch) the running launcher shows a `Launched again` toast listing that launch's working directory and arguments. Bringing the window to the front is done by the kit's activation handler, registered before the sample's, not by this handler. |
-| `scripts/make_mocks.py` | Writes the ignored `scripts/Mock`: `feedV12.json` (one category, `Sample Tools`), `Test.zip` for the setup's server check and `Sample/sample-download.txt`. |
+| `scripts/make_mocks.py` | Writes the ignored `scripts/Mock`: `feedV13.json` (one category, `Sample Tools`), `Test.zip` for the setup's server check and `Sample/sample-download.txt`. |
 | `scripts/launcher_flows.py` | Runs the kit's `scripts/launcher_dev.py` CLI with the sample's defaults, plus the `setup`, `home`, `download`, `smoke` and `second-launch` flows. |
 
 The download task (`SampleDownload.cs`) downloads `Sample/sample-download.txt` with a SHA-256 check. `make_mocks.py`
@@ -74,7 +74,7 @@ server is not one the sandbox started (another running server was reused), the o
 
 The sample uses its own ports, API `8195` and mock feed `8190`, so it does not collide with other launchers' defaults.
 `start` uses the server already answering the feed on the mock port, if any, and checks the selected server after
-selecting it and before launching the app: it must serve `feedV12.json`, `Test.zip` and `Sample/sample-download.txt`
+selecting it and before launching the app: it must serve `feedV13.json`, `Test.zip` and `Sample/sample-download.txt`
 byte for byte as in `scripts\Mock`; otherwise, or if it cannot fetch them, `start` refuses.
 The kit's `start` accepts only an automation API reporting the started process ID, and every command checks that the
 API reports the process ID of the sample sandbox's launcher before sending commands.

@@ -4,6 +4,7 @@ using NuGet.Versioning;
 using LauncherKit.Core.Backups;
 using LauncherKit.Core.Db;
 using LauncherKit.Core.Models;
+using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
 using LauncherKit.Core.Tests.TestSupport;
 using LauncherKit.Infrastructure;
@@ -176,6 +177,38 @@ public sealed class InstallBackupServiceTests
 
 		// Assert
 		Assert.That(Act, Throws.InvalidOperationException);
+	}
+
+	[Test]
+	public async Task Restore_EmptyDirectoryAndNestedFile_DeletesCreatedDirectories()
+	{
+		// Arrange
+		using var skyrim = new TempDirectory();
+		using var database = new SqliteDatabase();
+		using var dbContext = database.CreateMigratedSkyrimLocalContext();
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		SetupArchive(mocker,
+			new ArchiveEntry("EmptyFolder", 0, true),
+			new ArchiveEntry(@"Shaders\Deep\fx.hlsl", 2, false));
+		var sut = CreateSut(mocker, skyrim.Path, dbContext);
+
+		// Act
+		await sut.BackupBeforeExtraction(Backup, "archive.7z", new SkyrimRelativePath("Data"), CancellationToken.None);
+		var created = await File.ReadAllLinesAsync(
+			skyrim.Combine(@".ExampleLauncher\Backups\Mods\Mod\1.0.0\1.2\Created.txt"));
+		skyrim.CreateDirectory(@"Data\EmptyFolder");
+		skyrim.CreateFile(@"Data\Shaders\Deep\fx.hlsl", "fx");
+		var restored = await sut.Restore(Backup, CancellationToken.None);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(created, Does.Contain(@"Data\EmptyFolder\"));
+			Assert.That(created, Does.Contain(@"Data\Shaders\"));
+			Assert.That(restored, Is.True);
+			Assert.That(Directory.Exists(skyrim.Combine(@"Data\EmptyFolder")), Is.False);
+			Assert.That(Directory.Exists(skyrim.Combine(@"Data\Shaders")), Is.False);
+		});
 	}
 
 	[Test]

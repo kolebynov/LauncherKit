@@ -10,7 +10,7 @@ public sealed class SourceGeneratedJsonContextTests
 	public void FeedData_ConvertedRealFeed_ReadsEveryCaseAsItsType()
 	{
 		// Arrange
-		var feedJson = ReadFixture("feedV12.json");
+		var feedJson = ReadFixture("feedV13.json");
 		var mods = JsonNode.Parse(feedJson)!["Mods"]!.AsArray();
 
 		// Act
@@ -27,7 +27,7 @@ public sealed class SourceGeneratedJsonContextTests
 	public void FeedData_ConvertedRealFeed_WritesSameCases()
 	{
 		// Arrange
-		var feedJson = ReadFixture("feedV12.json");
+		var feedJson = ReadFixture("feedV13.json");
 		var feed = JsonSerializer.Deserialize(feedJson, SourceGeneratedJsonContext.Default.FeedData);
 
 		// Act
@@ -39,6 +39,34 @@ public sealed class SourceGeneratedJsonContextTests
 		Assert.That(
 			Actions(writtenMods).Select(action => WithoutWriteOnlyValues(action).ToJsonString()),
 			Is.EqualTo(Actions(expectedMods).Select(action => action.ToJsonString())));
+	}
+
+	[Test]
+	public void FeedData_ScreenshotPaths_ReadsOptionalOrderedListAndWritesItBack()
+	{
+		// Arrange
+		var root = JsonNode.Parse(ReadFixture("feedV13.json"))!;
+		var mods = root["Mods"]!.AsArray();
+		mods[0]!["ScreenshotPaths"] = new JsonArray("Shots/first.png", "Shots/second.jpg");
+		mods[1]!["ScreenshotPaths"] = new JsonArray();
+		mods[2]!.AsObject().Remove("ScreenshotPaths");
+
+		// Act
+		var feed = JsonSerializer.Deserialize(root.ToJsonString(), SourceGeneratedJsonContext.Default.FeedData)!;
+		var writtenMods = JsonNode.Parse(JsonSerializer.Serialize(feed, SourceGeneratedJsonContext.Default.FeedData))!
+			["Mods"]!.AsArray();
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(feed.Mods[0].ScreenshotPaths, Is.EqualTo(new[] { "Shots/first.png", "Shots/second.jpg" }));
+			Assert.That(feed.Mods[1].ScreenshotPaths, Is.Empty);
+			Assert.That(feed.Mods[2].ScreenshotPaths, Is.Null);
+			Assert.That(
+				writtenMods[0]!["ScreenshotPaths"]!.AsArray().Select(x => x!.GetValue<string>()),
+				Is.EqualTo(new[] { "Shots/first.png", "Shots/second.jpg" }));
+			Assert.That(writtenMods[1]!["ScreenshotPaths"]!.AsArray(), Is.Empty);
+		});
 	}
 
 	private static IEnumerable<JsonNode> Actions(JsonArray mods) =>

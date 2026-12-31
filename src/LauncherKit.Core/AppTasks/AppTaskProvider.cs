@@ -323,26 +323,29 @@ public sealed class AppTaskProvider : IAppTaskProvider
 		{
 			if (mods.FirstOrDefault(x => x.Name == choice.ModName) is { } mod && mod.IsOfferedFor(modpackVersion))
 			{
-				options.Add(await CreateModChoiceOption(mod, choice.IsDefault, modpackVersion, cancellationToken));
+				options.Add(await CreateModChoiceOption(mod, choice, modpackVersion, cancellationToken));
 			}
 		}
 
 		return options;
 	}
 
-	private async ValueTask<ModComponentOption> CreateModChoiceOption(ModFeedData feedData, bool isDefault,
+	private async ValueTask<ModComponentOption> CreateModChoiceOption(ModFeedData feedData, ModChoiceOption choice,
 		NuGetVersion modpackVersion, CancellationToken cancellationToken)
 	{
 		var name = feedData.ResolveDisplayName();
-		var optionDescription = feedData.OptionDescription?.Resolve();
+		var optionDescription = choice.Description?.Resolve();
+		var markdownPath = feedData.DescriptionPath.Resolve();
 		if (feedData.FindLatestSupportedItem(modpackVersion) is not { } feedItem)
 		{
-			return new ModComponentOption(name, optionDescription, null, [], isDefault);
+			return new ModComponentOption(name, optionDescription, null, [], choice.IsDefault, markdownPath,
+				feedData.ScreenshotPaths);
 		}
 
 		var installTask = await _installAppTaskProvider.CreateModInstallAppTask(feedData, feedItem.Version,
 			cancellationToken);
-		return new ModComponentOption(name, optionDescription, installTask, feedItem.GetDownloads().ToArray(), isDefault);
+		return new ModComponentOption(name, optionDescription, installTask, feedItem.GetDownloads().ToArray(),
+			choice.IsDefault, markdownPath, feedData.ScreenshotPaths);
 	}
 
 	private async ValueTask<AppTask> CreateInstallSkyrimTask(CancellationToken cancellationToken)

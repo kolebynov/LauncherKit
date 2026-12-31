@@ -236,6 +236,99 @@ public sealed class ChoiceStepViewModelTests
 		});
 	}
 
+	[TestCase(ChoiceSelectionMode.ExactlyOne)]
+	[TestCase(ChoiceSelectionMode.AtMostOne)]
+	public void IsSelected_RequiredOptionInSingleChoiceMode_PreventsSelectingAnotherOption(ChoiceSelectionMode mode)
+	{
+		// Arrange
+		var sut = new ChoiceStepViewModel(CreateStep(mode,
+			CreateOption("Required", isRequired: true),
+			CreateOption("Other"),
+			CreateOption("Default", isSelectedByDefault: true)));
+
+		// Act
+		var initialOptionalStates = sut.Options.Skip(1).Select(x => x.IsSelected).ToArray();
+		var initialCanToggle = sut.Options.Skip(1).Select(x => x.CanToggle).ToArray();
+		sut.Options[1].IsSelected = true;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.Options[0].IsSelected, Is.True);
+			Assert.That(initialOptionalStates, Is.EqualTo(new[] { false, false }));
+			Assert.That(initialCanToggle, Is.EqualTo(new[] { false, false }));
+			Assert.That(sut.Options[1].IsSelected, Is.False);
+			Assert.That(sut.Options[2].IsSelected, Is.False);
+			Assert.That(sut.AllRequiredOptionsSelected, Is.True);
+		});
+	}
+
+	[Test]
+	public void Constructor_ExactlyOneWithMultipleOptionalDefaults_KeepsFirstAvailableDefault()
+	{
+		// Arrange
+		var unavailableDefault = new ChoiceOption
+		{
+			Name = new ChoiceText.Content("Unavailable default"),
+			Description = new ChoiceText.Content(string.Empty),
+			IsSelectedByDefault = true,
+			UnavailableReason = new ChoiceText.Content("Reason"),
+		};
+		var sut = new ChoiceStepViewModel(CreateStep(ChoiceSelectionMode.ExactlyOne,
+			unavailableDefault,
+			CreateOption("First available", isSelectedByDefault: true),
+			CreateOption("Second available", isSelectedByDefault: true)));
+
+		// Act
+		var selected = sut.Options.Select(x => x.IsSelected).ToArray();
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(selected, Is.EqualTo(new[] { false, true, false }));
+			Assert.That(sut.AllRequiredOptionsSelected, Is.True);
+		});
+	}
+
+	[Test]
+	public void AllRequiredOptionsSelected_ExactlyOneWithTwoRequiredOptions_IsFalse()
+	{
+		// Arrange
+		var sut = new ChoiceStepViewModel(CreateStep(ChoiceSelectionMode.ExactlyOne,
+			CreateOption("Required A", isRequired: true),
+			CreateOption("Required B", isRequired: true)));
+
+		// Act
+		var selectedCount = sut.Options.Count(x => x.IsSelected);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(selectedCount, Is.EqualTo(2));
+			Assert.That(sut.AllRequiredOptionsSelected, Is.False);
+		});
+	}
+
+	[Test]
+	public void IsSelected_DefaultSelectedOption_StartsTogglable()
+	{
+		// Arrange
+		var sut = new ChoiceStepViewModel(CreateStep(ChoiceSelectionMode.Any, CreateOption("Default", isSelectedByDefault: true)));
+		var selected = sut.Options[0].IsSelected;
+		var canToggle = sut.Options[0].CanToggle;
+
+		// Act
+		sut.Options[0].IsSelected = false;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(selected, Is.True);
+			Assert.That(canToggle, Is.True);
+			Assert.That(sut.Options[0].IsSelected, Is.False);
+		});
+	}
+
 	[TestCase(ChoiceSelectionMode.Any)]
 	[TestCase(ChoiceSelectionMode.AtMostOne)]
 	public void IsSelected_LastSelectedOptionDeselectedInOptionalMode_IsDeselected(ChoiceSelectionMode mode)
@@ -251,6 +344,76 @@ public sealed class ChoiceStepViewModelTests
 		Assert.That(sut.Options[0].IsSelected, Is.False);
 	}
 
+	[Test]
+	public void HasDetailsAndHasScreenshots_ReflectOptionDisclosures()
+	{
+		// Arrange
+		var detailsOnly = new ChoiceOption
+		{
+			Name = new ChoiceText.Content("Details"), Description = new ChoiceText.Content(string.Empty),
+			FeedMarkdownPath = "Mods/Details.md",
+		};
+		var screenshotsOnly = new ChoiceOption
+		{
+			Name = new ChoiceText.Content("Screenshots"), Description = new ChoiceText.Content(string.Empty),
+			ScreenshotPaths = ["Shots/1.png", "Shots/2.jpg"],
+		};
+		var both = new ChoiceOption
+		{
+			Name = new ChoiceText.Content("Both"), Description = new ChoiceText.Content(string.Empty),
+			FeedMarkdownPath = "Mods/Both.md", ScreenshotPaths = ["Shots/Both.png"],
+		};
+		var emptyScreenshots = new ChoiceOption
+		{
+			Name = new ChoiceText.Content("Empty"), Description = new ChoiceText.Content(string.Empty),
+			ScreenshotPaths = [],
+		};
+		var plain = new ChoiceOption { Name = new ChoiceText.Content("Plain"), Description = new ChoiceText.Content(string.Empty) };
+
+		// Act
+		var sut = new ChoiceStepViewModel(CreateStep(ChoiceSelectionMode.Any,
+			detailsOnly, screenshotsOnly, both, emptyScreenshots, plain));
+		var options = sut.Options;
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(options[0].HasDetails, Is.True);
+			Assert.That(options[0].HasScreenshots, Is.False);
+			Assert.That(options[1].HasDetails, Is.False);
+			Assert.That(options[1].HasScreenshots, Is.True);
+			Assert.That(options[1].Option.ScreenshotPaths, Is.EqualTo(new[] { "Shots/1.png", "Shots/2.jpg" }));
+			Assert.That(options[2].HasDetails, Is.True);
+			Assert.That(options[2].HasScreenshots, Is.True);
+			Assert.That(options[3].HasDetails, Is.False);
+			Assert.That(options[3].HasScreenshots, Is.False);
+			Assert.That(options[4].HasDetails, Is.False);
+			Assert.That(options[4].HasScreenshots, Is.False);
+		});
+	}
+
+	[Test]
+	public void HasScreenshots_FomodImageOnly_IsTrueAndKeepsImage()
+	{
+		// Arrange
+		var image = new ChoiceImage(new byte[] { 1, 2, 3 });
+		var option = new ChoiceOption
+		{
+			Name = new ChoiceText.Content("Image"), Description = new ChoiceText.Content(string.Empty), Image = image,
+		};
+
+		// Act
+		var sut = new ChoiceStepViewModel(CreateStep(ChoiceSelectionMode.Any, option)).Options.Single();
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.HasDetails, Is.False);
+			Assert.That(sut.HasScreenshots, Is.True);
+			Assert.That(sut.Image, Is.SameAs(image));
+		});
+	}
+
 	private static ChoiceStep CreateStep(ChoiceSelectionMode mode, params ChoiceOption[] options) => new()
 	{
 		Title = new ChoiceText.Content("Step"),
@@ -259,8 +422,14 @@ public sealed class ChoiceStepViewModelTests
 		Options = options,
 	};
 
-	private static ChoiceOption CreateOption(string name, bool isRequired = false) =>
-		new() { Name = new ChoiceText.Content(name), Description = new ChoiceText.Content(string.Empty), IsRequired = isRequired };
+	private static ChoiceOption CreateOption(string name, bool isRequired = false, bool isSelectedByDefault = false) =>
+		new()
+		{
+			Name = new ChoiceText.Content(name),
+			Description = new ChoiceText.Content(string.Empty),
+			IsRequired = isRequired,
+			IsSelectedByDefault = isSelectedByDefault,
+		};
 
 	private static ChoiceOption CreateUnavailableOption(string name) =>
 		new() { Name = new ChoiceText.Content(name), Description = new ChoiceText.Content(string.Empty), UnavailableReason = new ChoiceText.Content("Reason") };

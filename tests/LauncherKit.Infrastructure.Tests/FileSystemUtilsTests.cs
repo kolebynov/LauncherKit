@@ -450,6 +450,72 @@ public sealed class FileSystemUtilsTests
 		}
 	}
 
+	[Test]
+	public async Task ReadAllBytes_ExactFile_ReturnsBytes()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		byte[] expected = [0, 1, 2, 255];
+		var file = temp.CreateFile("payload.bin", expected);
+		var sut = CreateSut();
+
+		// Act
+		var bytes = await sut.ReadAllBytes(file, 4, CancellationToken.None);
+		var unlimited = await sut.ReadAllBytes(file, CancellationToken.None);
+
+		// Assert
+		Assert.That(unlimited, Is.EqualTo(expected));
+		Assert.That(bytes, Is.EqualTo(expected));
+	}
+
+	[Test]
+	public void ReadAllBytes_FileExceedsLimit_ThrowsInvalidData()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var file = temp.CreateFile("payload.bin", new byte[] { 1, 2, 3, 4, 5 });
+		var sut = CreateSut();
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.ReadAllBytes(file, 4, CancellationToken.None),
+			Throws.TypeOf<InvalidDataException>());
+	}
+
+	[Test]
+	public void ReadAllBytes_MissingFile_ThrowsFileNotFound()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var sut = CreateSut();
+
+		// Act
+		// Assert
+		Assert.That(async () => await sut.ReadAllBytes(temp.Combine("missing.bin"), 4, CancellationToken.None),
+			Throws.InstanceOf<FileNotFoundException>());
+	}
+
+	[Test]
+	public void IsReparsePoint_NormalDirectoryAndFile_AreFalse()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var directory = temp.CreateDirectory("folder");
+		var file = temp.CreateFile("payload.bin", new byte[] { 1 });
+		var sut = CreateSut();
+
+		// Act
+		var directoryIsReparse = sut.IsReparsePoint(directory);
+		var fileIsReparse = sut.IsReparsePoint(file);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(directoryIsReparse, Is.False);
+			Assert.That(fileIsReparse, Is.False);
+		});
+	}
+
 	private static FileSystemUtils CreateSut()
 	{
 		var mocker = new AutoMocker(MockBehavior.Strict);

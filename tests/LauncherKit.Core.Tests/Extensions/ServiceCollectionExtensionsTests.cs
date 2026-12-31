@@ -10,6 +10,7 @@ using LauncherKit.Core.AppTasks;
 using LauncherKit.Core.Extensions;
 using LauncherKit.Core.Feed;
 using LauncherKit.Core.FileStorage;
+using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
 using LauncherKit.Core.Settings;
 using LauncherKit.Core.Update;
@@ -57,9 +58,12 @@ public sealed class ServiceCollectionExtensionsTests
 			scoped.GetRequiredService<IFileStorageService>(),
 			scoped.GetRequiredService<ISettingsService>(),
 			scoped.GetRequiredService<IUpdateProvider>(),
+			scoped.GetRequiredService<IFeedScreenshotLoader>(),
 		};
 
 		Assert.That(resolved, Has.All.Not.Null);
+		Assert.That(provider.GetRequiredService<IFeedScreenshotLoader>(),
+			Is.SameAs(scoped.GetRequiredService<IFeedScreenshotLoader>()));
 		Assert.That(provider.GetRequiredService<IOptions<AppSettings>>().Value.DisableGameTimeTracking, Is.False);
 	}
 
@@ -73,7 +77,7 @@ public sealed class ServiceCollectionExtensionsTests
 			["App:AppDataDirectory"] = temp.Path,
 			["App:SkyrimDirectory"] = temp.Path,
 			["App:DisableGameTimeTracking"] = "true",
-			["Feed:FeedPath"] = "feedV12.json",
+			["Feed:FeedPath"] = "feedV13.json",
 			["Urls:Feed:MainUrl"] = "https://main.example",
 			["Urls:Feed:ProxyUrl"] = "https://proxy.example",
 			["Urls:Analytics:MainUrl"] = "https://analytics.example",
@@ -106,7 +110,7 @@ public sealed class ServiceCollectionExtensionsTests
 		{
 			Assert.That(app.AppDataDirectory, Is.EqualTo(temp.Path));
 			Assert.That(app.DisableGameTimeTracking, Is.True);
-			Assert.That(feed.FeedPath, Is.EqualTo("feedV12.json"));
+			Assert.That(feed.FeedPath, Is.EqualTo("feedV13.json"));
 			Assert.That(urls.Urls.Keys, Is.EquivalentTo(new[] { "Feed", "Analytics" }));
 			Assert.That(urls.Urls["Feed"].MainUrl, Is.EqualTo(new Uri("https://main.example")));
 			Assert.That(urls.Urls["Analytics"].ProxyUrl, Is.EqualTo(new Uri("https://proxy.analytics.example")));

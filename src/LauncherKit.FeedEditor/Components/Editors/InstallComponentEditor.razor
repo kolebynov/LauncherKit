@@ -35,6 +35,7 @@
 							<MudSelectItem Value="@mod.Name">@mod.Name</MudSelectItem>
 						}
 					</MudSelect>
+					<LocalizedField @bind-Value="option.Description" Label="Описание варианта" Optional="true" />
 					<MudSwitch T="bool" Value="option.IsDefault" ValueChanged="@(value => SetDefault(option, value))" Label="Выбран по умолчанию" Color="Color.Primary" />
 				</MudStack>
 			</ItemContent>

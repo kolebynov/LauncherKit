@@ -52,19 +52,28 @@ internal sealed class InstallModMicroTask : IAppMicroTask
 		_logger.LogInformation("Installing {ModName} from FOMOD archive {ArchivePath}", _modName, archivePath);
 		stepSubject.OnNext(new MicroTaskStep.MicroOperation(MicroTaskDescription.ConfigureMod.Instance));
 		var fomodInstaller = await _fomodInstallService.CreateInstaller(archivePath, _modName, cancellationToken);
-		var fomodChoices = new FomodChoices(fomodInstaller.InstallSteps);
-		using var choiceSelectionContext = new ChoiceSelectionContext(new ChoiceText.Content(fomodInstaller.Title), fomodChoices.Steps,
-			cancellationToken);
-		stepSubject.OnNext(new MicroTaskStep.SelectChoices(choiceSelectionContext));
-		_logger.LogInformation("Waiting for FOMOD configuration...");
-		var selections = await choiceSelectionContext.ResultTask;
+		var fomodChoices = fomodInstaller.Choices;
+		IReadOnlyList<ConfiguredInstallStep> configuredInstallSteps;
+		if (fomodChoices.Steps.Count == 0)
+		{
+			configuredInstallSteps = fomodChoices.ToConfiguredInstallSteps([]);
+		}
+		else
+		{
+			using var choiceSelectionContext = new ChoiceSelectionContext(new ChoiceText.Content(fomodInstaller.Title),
+				fomodChoices.Steps, cancellationToken);
+			stepSubject.OnNext(new MicroTaskStep.SelectChoices(choiceSelectionContext));
+			_logger.LogInformation("Waiting for FOMOD configuration...");
+			var selections = await choiceSelectionContext.ResultTask;
+			configuredInstallSteps = fomodChoices.ToConfiguredInstallSteps(selections);
+		}
 
 		var extraction = new MicroTaskDescription.ExtractArchive(_archiveName);
 		using var extractionProgress = new OperationProgress(extraction);
 		stepSubject.OnNext(new MicroTaskStep.Progress(extractionProgress));
 		// Moving the extracted files can take long (a copy across volumes) and reports no progress, so the extraction
 		// percentage ends before it and the installation is shown as indeterminate.
-		await fomodInstaller.Install(fomodChoices.ToConfiguredInstallSteps(selections), extractionProgress.ReportProgress,
+		await fomodInstaller.Install(configuredInstallSteps, extractionProgress.ReportProgress,
 			() =>
 			{
 				extractionProgress.Dispose();
