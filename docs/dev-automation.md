@@ -27,6 +27,11 @@ updating Avalonia.
 
 ## Sandbox
 
+**Running from omp on Windows:** Use Python `eval` with `subprocess.run` or `subprocess.Popen` instead of
+the Bash tool for sandbox startup and shutdown, mock servers and consumer flows. The Bash tool's Windows
+Job Object can cause Mod Organizer 2 to fail with `ERROR_ACCESS_DENIED` when starting a child process.
+Use the existing automation CLI so it manages sandbox isolation and process lifetime.
+
 The generic CLI requires explicit consumer identity on `start`; it has no fallback project, executable or environment prefix:
 
 ```powershell
