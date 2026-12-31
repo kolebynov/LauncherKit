@@ -42,6 +42,8 @@ public interface IFileSystemUtils
 	/// <summary>Reads a file asynchronously, failing with <see cref="InvalidDataException"/> when it exceeds <paramref name="maxLength"/> bytes.</summary>
 	Task<byte[]> ReadAllBytes(string path, int maxLength, CancellationToken cancellationToken);
 
+	Task<byte[]> ReadAllBytes(string path, CancellationToken cancellationToken);
+
 	IEnumerable<string> ReadLines(string path, Encoding? encoding = null);
 
 	void WriteAllText(string path, string contents);

@@ -461,8 +461,10 @@ public sealed class FileSystemUtilsTests
 
 		// Act
 		var bytes = await sut.ReadAllBytes(file, 4, CancellationToken.None);
+		var unlimited = await sut.ReadAllBytes(file, CancellationToken.None);
 
 		// Assert
+		Assert.That(unlimited, Is.EqualTo(expected));
 		Assert.That(bytes, Is.EqualTo(expected));
 	}
 

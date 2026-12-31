@@ -153,10 +153,13 @@ public class FileSystemUtils : IFileSystemUtils
 	public Task<string> ReadAllText(string path, CancellationToken cancellationToken) =>
 		File.ReadAllTextAsync(path, cancellationToken);
 
+	public Task<byte[]> ReadAllBytes(string path, CancellationToken cancellationToken) =>
+		File.ReadAllBytesAsync(path, cancellationToken);
+
 	public async Task<byte[]> ReadAllBytes(string path, int maxLength, CancellationToken cancellationToken)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxLength);
-		await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920,
+		await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 0,
 			FileOptions.Asynchronous | FileOptions.SequentialScan);
 		var length = stream.Length;
 		if (length > maxLength)
@@ -165,23 +168,7 @@ public class FileSystemUtils : IFileSystemUtils
 		}
 
 		var bytes = new byte[(int)length];
-		var totalRead = 0;
-		while (totalRead < bytes.Length)
-		{
-			var read = await stream.ReadAsync(bytes.AsMemory(totalRead), cancellationToken);
-			if (read == 0)
-			{
-				throw new InvalidDataException($"File '{path}' ended before its reported length");
-			}
-
-			totalRead += read;
-		}
-
-		if (await stream.ReadAsync(new byte[1], cancellationToken) > 0)
-		{
-			throw new InvalidDataException($"File '{path}' grew beyond its reported length");
-		}
-
+		await stream.ReadExactlyAsync(bytes, cancellationToken);
 		return bytes;
 	}
 
