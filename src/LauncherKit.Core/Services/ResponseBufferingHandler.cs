@@ -5,7 +5,7 @@ namespace LauncherKit.Core.Services;
 /// the body download under its timeouts and retries: they cover only the inner handlers, so a server that sends the
 /// headers and then stalls the body would otherwise never time out. With a maximum size, the body is read through
 /// that bound and an oversized body (declared, chunked or an error response) fails with
-/// <see cref="InvalidDataException"/> without buffering beyond the limit.
+/// <see cref="HttpRequestError.ConfigurationLimitExceeded"/> without buffering beyond the limit.
 /// </summary>
 internal sealed class ResponseBufferingHandler : DelegatingHandler
 {
@@ -52,7 +52,7 @@ internal sealed class ResponseBufferingHandler : DelegatingHandler
 		var content = response.Content;
 		if (content.Headers.ContentLength is { } declaredLength && declaredLength > maxBytes)
 		{
-			throw new InvalidDataException(
+			throw new HttpRequestException(HttpRequestError.ConfigurationLimitExceeded,
 				$"Response body length {declaredLength} exceeds the {maxBytes} byte limit.");
 		}
 
@@ -76,7 +76,8 @@ internal sealed class ResponseBufferingHandler : DelegatingHandler
 
 						if (buffer.Length + read > maxBytes)
 						{
-							throw new InvalidDataException($"Response body exceeds the {maxBytes} byte limit.");
+							throw new HttpRequestException(HttpRequestError.ConfigurationLimitExceeded,
+								$"Response body exceeds the {maxBytes} byte limit.");
 						}
 
 						buffer.Write(rented, 0, read);

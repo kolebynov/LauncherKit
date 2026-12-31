@@ -211,7 +211,7 @@ public sealed class FeedScreenshotLoaderTests
 	}
 
 	[Test]
-	public async Task Load_DeclaredBodyOverLimit_ThrowsInvalidDataExceptionWithoutReadingBody()
+	public async Task Load_DeclaredBodyOverLimit_ThrowsHttpRequestExceptionWithoutReadingBody()
 	{
 		// Arrange
 		var stream = new RepeatingStream(10);
@@ -227,7 +227,8 @@ public sealed class FeedScreenshotLoaderTests
 
 		// Act & Assert
 		Assert.That(async () => await sut.Load("Shots/a.png", CancellationToken.None),
-			Throws.InstanceOf<InvalidDataException>());
+			Throws.TypeOf<HttpRequestException>().With.Property(nameof(HttpRequestException.HttpRequestError))
+				.EqualTo(HttpRequestError.ConfigurationLimitExceeded));
 		Assert.That(stream.BytesRead, Is.Zero);
 	}
 
@@ -273,7 +274,7 @@ public sealed class FeedScreenshotLoaderTests
 	}
 
 	[Test]
-	public async Task Load_StreamedBodyOverLimit_ThrowsInvalidDataExceptionAndStopsReading()
+	public async Task Load_StreamedBodyOverLimit_ThrowsHttpRequestExceptionAndStopsReading()
 	{
 		// Arrange
 		var stream = new RepeatingStream(FeedScreenshotLoader.MaxEncodedBytes + 1L);
@@ -290,7 +291,8 @@ public sealed class FeedScreenshotLoaderTests
 
 		// Act & Assert
 		Assert.That(async () => await sut.Load("Shots/a.png", CancellationToken.None),
-			Throws.InstanceOf<InvalidDataException>());
+			Throws.TypeOf<HttpRequestException>().With.Property(nameof(HttpRequestException.HttpRequestError))
+				.EqualTo(HttpRequestError.ConfigurationLimitExceeded));
 		Assert.Multiple(() =>
 		{
 			Assert.That(declaredLength, Is.Null);
@@ -299,19 +301,21 @@ public sealed class FeedScreenshotLoaderTests
 	}
 
 	[Test]
-	public async Task Load_ErrorResponseBodyOverLimit_ThrowsInvalidDataException()
+	public async Task Load_ErrorResponseBodyOverLimit_ThrowsHttpRequestExceptionWithoutRetry()
 	{
 		// Arrange
 		var stream = new RepeatingStream(FeedScreenshotLoader.MaxEncodedBytes + 1L);
 		using var handler = MockHttpClientFactory.StrictHandler();
-		handler.When(HttpMethod.Get, MainFeedRoot + "Shots/a.png").Respond(_ =>
+		var request = handler.When(HttpMethod.Get, MainFeedRoot + "Shots/a.png").Respond(_ =>
 			new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StreamContent(stream) });
 		await using var provider = BuildProvider(handler);
 		var sut = provider.GetRequiredService<IFeedScreenshotLoader>();
 
 		// Act & Assert
 		Assert.That(async () => await sut.Load("Shots/a.png", CancellationToken.None),
-			Throws.InstanceOf<InvalidDataException>());
+			Throws.TypeOf<HttpRequestException>().With.Property(nameof(HttpRequestException.HttpRequestError))
+				.EqualTo(HttpRequestError.ConfigurationLimitExceeded));
+		Assert.That(handler.GetMatchCount(request), Is.EqualTo(1));
 	}
 
 	[Test]

@@ -300,6 +300,11 @@ public static class ServiceCollectionExtensions
 				var shouldHandle = retryOptions.ShouldHandle;
 				retryOptions.ShouldHandle = arguments =>
 				{
+					if (arguments.Outcome.Exception is HttpRequestException { HttpRequestError: HttpRequestError.ConfigurationLimitExceeded })
+					{
+						return ValueTask.FromResult(false);
+					}
+
 					var httpRequestKey = new ResiliencePropertyKey<HttpRequestMessage>("Resilience.Http.RequestMessage");
 					if (arguments.Outcome.Result is not { } response ||
 					    !arguments.Context.Properties.TryGetValue(httpRequestKey, out var request))

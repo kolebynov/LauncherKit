@@ -14,9 +14,10 @@ public interface IFeedScreenshotLoader
 	/// <returns>The encoded image bytes, from 1 byte to 8 MiB.</returns>
 	/// <exception cref="ArgumentException"><paramref name="path"/> is blank or unsafe; no request is made.</exception>
 	/// <exception cref="HttpRequestException">
-	/// The request failed or returned a non-success status, including a redirect (redirects are not followed).
+	/// The request failed, returned a non-success status (including redirects), or exceeded the 8 MiB response
+	/// limit (<see cref="HttpRequestError.ConfigurationLimitExceeded"/>).
 	/// </exception>
-	/// <exception cref="InvalidDataException">The response body is empty or exceeds 8 MiB.</exception>
+	/// <exception cref="InvalidDataException">The response body is empty.</exception>
 	/// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
 	Task<byte[]> Load(string path, CancellationToken cancellationToken);
 }
