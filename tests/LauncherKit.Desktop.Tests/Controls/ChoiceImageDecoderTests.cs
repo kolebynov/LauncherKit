@@ -13,6 +13,26 @@ public sealed class ChoiceImageDecoderTests
 	private static readonly byte[] LargePng = Png(800, 500);
 
 	[AvaloniaTest]
+	[TestCase("UklGRjoAAABXRUJQVlA4IC4AAACQAQCdASoGAAQAAUAmJaACdLoAA5gA/vtV4/+lwf/S4P/pcH/pcH8bss4bpAAA")]
+	[TestCase("UklGRhwAAABXRUJQVlA4TA8AAAAvBcAAAAcQ0f/+ByKi/wEA")]
+	[TestCase("UklGRlgAAABXRUJQVlA4WAoAAAAIAAAABQAAAwAAVlA4IC4AAACQAQCdASoGAAQAAUAmJaACdLoAA5gA/vtV4/+lwf/S4P/pcH/pcH8bss4bpAAARVhJRgQAAAB0ZXN0")]
+	public void Decode_WebP_ShowsThumbnailAndOriginal(string encoded)
+	{
+		var bytes = Convert.FromBase64String(encoded);
+		using var thumbnail = ChoiceImageDecoder.Decode(bytes, CancellationToken.None);
+		using var original = ChoiceImageDecoder.DecodeOriginal(bytes, CancellationToken.None);
+
+		Assert.That(thumbnail.PixelSize, Is.EqualTo(new PixelSize(6, 4)));
+		Assert.That(original.PixelSize, Is.EqualTo(new PixelSize(6, 4)));
+	}
+
+	[Test]
+	public void Validate_TruncatedWebP_RejectsBeforeDecode()
+	{
+		Assert.That(() => ChoiceImageDecoder.Validate("RIFF0000WEBP"u8), Throws.TypeOf<InvalidDataException>());
+	}
+
+	[AvaloniaTest]
 	public void Decode_JpegImage_ReturnsBitmap()
 	{
 		using var bitmap = ChoiceImageDecoder.Decode(Jpeg, CancellationToken.None);
@@ -154,30 +174,19 @@ public sealed class ChoiceImageDecoderTests
 
 	private static byte[] PngHeader(uint width, uint height)
 	{
-		var header = new byte[33];
-		new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }.CopyTo(header, 0);
-		BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(8, 4), 13);
-		"IHDR"u8.CopyTo(header.AsSpan(12, 4));
+		var header = LargePng.ToArray();
 		BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(16, 4), width);
 		BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(20, 4), height);
+		BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(29, 4), Crc32("IHDR"u8, header.AsSpan(16, 13)));
 		return header;
 	}
 
 	private static byte[] JpegHeader(ushort width, ushort height)
 	{
-		var header = new byte[15];
-		header[0] = 0xFF;
-		header[1] = 0xD8;
-		header[2] = 0xFF;
-		header[3] = 0xC0;
-		BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4, 2), 11);
-		header[6] = 8;
-		BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(7, 2), height);
-		BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(9, 2), width);
-		header[11] = 1;
-		header[12] = 1;
-		header[13] = 0x11;
-		header[14] = 0;
+		var header = Jpeg.ToArray();
+		var frame = header.AsSpan().IndexOf((ReadOnlySpan<byte>)[0xFF, 0xC0]);
+		BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(frame + 5, 2), height);
+		BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(frame + 7, 2), width);
 		return header;
 	}
 }

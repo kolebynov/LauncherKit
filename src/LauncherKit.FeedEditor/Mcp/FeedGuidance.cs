@@ -214,7 +214,7 @@ internal sealed class FeedGuidance
 			  relative links and images resolve against the feed root.
 			- A mod's `DescriptionPath`, a launcher's `ChangelogPath` and a modpack changelog's `Path` map languages
 			  to Markdown object keys, e.g. `{"en":"notes/en/2.0.md"}`. `LogoPath` is a single object key.
-			- A mod's optional `ScreenshotPaths` is an ordered array of bucket-relative PNG or JPEG object keys shown
+			- A mod's optional `ScreenshotPaths` is an ordered array of bucket-relative WebP (preferred), PNG or JPEG object keys shown
 			  on the mod page and in modpack choices; omit it when empty. Every key must be a safe relative path:
 			  nonblank with no edge whitespace or control characters, no `\`, `?`, `#`, absolute/rooted/network
 			  paths, `.`/`..` segments or percent-encoded separators or traversal. Only the currently viewed image is

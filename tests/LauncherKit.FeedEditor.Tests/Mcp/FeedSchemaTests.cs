@@ -98,7 +98,7 @@ public sealed class FeedSchemaTests
 	[TestCase("/Mods/-/Items/-/Placement/Separator", "_separator")]
 	[TestCase("/Mods/-/Items/-/Placement/$type", "first property")]
 	[TestCase("/Mods/-/DescriptionPath/ru", "bucket-relative Markdown")]
-	[TestCase("/Mods/-/ScreenshotPaths", "bucket-relative PNG or JPEG")]
+	[TestCase("/Mods/-/ScreenshotPaths", "WebP preferred")]
 	[TestCase("/ModCategories/-/Description/en", "Inline Markdown")]
 	[TestCase("/InstallComponents/-/Options/-/Description", "modpack installation choices")]
 	[TestCase("/BetaVersions/hash", "NuGet range")]

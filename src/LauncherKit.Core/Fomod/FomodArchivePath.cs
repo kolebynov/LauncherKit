@@ -58,7 +58,8 @@ internal static class FomodArchivePath
 	internal static bool HasImageExtension(string normalizedPath)
 	{
 		var extension = Path.GetExtension(normalizedPath);
-		return extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
+		return extension.Equals(".webp", StringComparison.OrdinalIgnoreCase) ||
+			extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
 			extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
 			extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase);
 	}

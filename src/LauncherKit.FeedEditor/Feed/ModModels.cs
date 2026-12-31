@@ -45,9 +45,9 @@ public sealed class ModModel : FeedEntity
 	public Dictionary<string, string> DescriptionPath { get; init => field = value ?? []; } = [];
 
 	/// <summary>
-	/// Ordered bucket-relative PNG/JPEG paths shown on the mod page and in modpack choices; empty means none.
+	/// Ordered bucket-relative screenshot paths (WebP preferred, PNG and JPEG supported); empty means none.
 	/// </summary>
-	[Description("Optional ordered bucket-relative PNG or JPEG screenshot keys shown on the mod page and in modpack choices. Every key must be a safe relative path without leading/trailing whitespace, control characters, backslashes, ? or #, absolute or network paths, dot segments or encoded separators; omit when empty.")]
+	[Description("Optional ordered bucket-relative screenshot keys (WebP preferred, PNG and JPEG supported) shown on the mod page and in modpack choices. Every key must be a safe relative path without leading/trailing whitespace, control characters, backslashes, ? or #, absolute or network paths, dot segments or encoded separators; omit when empty.")]
 	[OmitWhenEmpty]
 	public List<string> ScreenshotPaths { get; init => field = value ?? []; } = [];
 

@@ -7,7 +7,7 @@ not checked). Each run starts from the same data:
 - the feed under `feedV13.json` (--feed);
 - an object for every bucket path the feed names (downloads, logos, screenshots, descriptions, changelogs) with small
   fixed content and `x-amz-meta-checksum-sha256` metadata holding that content's SHA-256, so picking such a path fills
-  its hash; images (PNG/JPEG) are valid 1×1 images with their image content type;
+  its hash; images (WebP/PNG/JPEG) are valid 1×1 images with their image content type;
 - `Smoke/` objects for the other cases: `no-checksum.7z` (no metadata), `invalid-checksum.7z` (metadata that is not a
   SHA-256) and `uppercase-checksum.7z` (uppercase hex metadata).
 
@@ -177,6 +177,8 @@ def fake_content(key: str) -> bytes:
     suffix = key.rsplit('.', 1)[-1].lower()
     if key.endswith('.md'):
         return f'# {key}\n\nFake content served by feed_editor_dev.py.\n'.encode()
+    if suffix == 'webp':
+        return base64.b64decode('UklGRhwAAABXRUJQVlA4TA8AAAAvAAAAAAcQ/Y/+ByKi/wEA')
     if suffix == 'png':
         return PNG_1X1
     if suffix in ('jpg', 'jpeg'):
