@@ -166,24 +166,28 @@ public sealed class FeedPathTests
 		feedUtils.VerifyNoOtherCalls();
 	}
 
-	[Test]
-	public void TryResolve_RootWithoutTrailingSlash_ResolvesInsideRootDirectory()
+	[TestCase("https://feed.test/releases", "https://feed.test/shots/a.png")]
+	[TestCase("https://feed.test/feed/releases", "https://feed.test/feed/shots/a.png")]
+	[TestCase("https://feed.test/feed/releases/", "https://feed.test/feed/releases/shots/a.png")]
+	public void TryResolve_BaseUri_UsesEffectiveDirectory(string feedRoot, string expected)
 	{
 		// Arrange
 		var mocker = new AutoMocker(MockBehavior.Strict);
 		var feedUtils = mocker.GetMock<IFeedUtils>();
-		var expected = new Uri("https://feed.test/releases/shots/a.png");
-		feedUtils.Setup(x => x.GetUri(string.Empty)).Returns(new Uri("https://feed.test/releases"));
-		feedUtils.Setup(x => x.GetUri("shots/a.png")).Returns(expected);
+		var root = new Uri(feedRoot);
+		feedUtils.Setup(x => x.GetUri(It.IsAny<string>())).Returns((string path) => new Uri(root, path));
 
 		// Act
 		var resolved = FeedPath.TryResolve(feedUtils.Object, "shots/a.png", out var uri);
+		var keyResolved = FeedPath.TryResolveObjectKey(feedUtils.Object, "shots/a.png", out var keyUri);
 
 		// Assert
 		Assert.Multiple(() =>
 		{
 			Assert.That(resolved, Is.True);
-			Assert.That(uri, Is.EqualTo(expected));
+			Assert.That(uri.AbsoluteUri, Is.EqualTo(expected));
+			Assert.That(keyResolved, Is.True);
+			Assert.That(keyUri.AbsoluteUri, Is.EqualTo(expected));
 		});
 	}
 

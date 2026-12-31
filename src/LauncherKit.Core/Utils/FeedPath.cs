@@ -49,8 +49,10 @@ public static class FeedPath
 				return false;
 			}
 
-			var rootPath = root.AbsolutePath.EndsWith('/', StringComparison.Ordinal) ? root.AbsolutePath : root.AbsolutePath + "/";
-			if (!resolved.AbsolutePath.StartsWith(rootPath, StringComparison.Ordinal))
+			// FeedUtils resolves relative paths against the base URI's directory, not its last segment.
+			var rootPath = root.AbsolutePath.AsSpan();
+			var directory = rootPath[..(rootPath.LastIndexOf('/') + 1)];
+			if (!resolved.AbsolutePath.AsSpan().StartsWith(directory, StringComparison.Ordinal))
 			{
 				return false;
 			}

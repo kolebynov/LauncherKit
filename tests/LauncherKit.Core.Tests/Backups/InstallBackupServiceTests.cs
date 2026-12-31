@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuGet.Versioning;
@@ -181,38 +180,16 @@ public sealed class InstallBackupServiceTests
 	}
 
 	[Test]
-	public async Task Restore_Real7zAttributeDirectoryEntries_DeletesCreatedEmptyAndNestedDirectories()
+	public async Task Restore_EmptyDirectoryAndNestedFile_DeletesCreatedDirectories()
 	{
 		// Arrange
 		using var skyrim = new TempDirectory();
 		using var database = new SqliteDatabase();
 		using var dbContext = database.CreateMigratedSkyrimLocalContext();
 		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
-		mocker.GetMock<ILaunchersRootDirectoryManager>().SetupGet(x => x.Directory).Returns(@"C:\Launcher");
-		mocker.Use<ILogger<SevenZipService>>(NullLogger<SevenZipService>.Instance);
-		mocker.GetMock<IProcessRunner>()
-			.Setup(x => x.StartProcessAndAssertSuccess(
-				It.Is<ProcessStartInfo>(info => info.FileName.EndsWith("7z.exe", StringComparison.Ordinal) &&
-					info.Arguments == "l -slt \"archive.7z\"  -sccUTF-8"),
-				true,
-				CancellationToken.None,
-				It.IsAny<Action<string?>?>()))
-			.Callback<ProcessStartInfo, bool, CancellationToken, Action<string?>?>((_, _, _, output) =>
-			{
-				output!("----------");
-				output!("Path = EmptyFolder");
-				output!("Size = 0");
-				output!("Packed Size = 0");
-				output!("Attributes = D");
-				output!("");
-				output!("Path = Shaders\\Deep\\fx.hlsl");
-				output!("Size = 2");
-				output!("Packed Size = 2");
-				output!("Attributes = A");
-				output!("");
-			})
-			.Returns(Task.CompletedTask);
-		mocker.Use<ISevenZipService>(mocker.CreateInstance<SevenZipService>());
+		SetupArchive(mocker,
+			new ArchiveEntry("EmptyFolder", 0, true),
+			new ArchiveEntry(@"Shaders\Deep\fx.hlsl", 2, false));
 		var sut = CreateSut(mocker, skyrim.Path, dbContext);
 
 		// Act
