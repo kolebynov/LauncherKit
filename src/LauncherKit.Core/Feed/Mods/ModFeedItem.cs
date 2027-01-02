@@ -55,6 +55,12 @@ public class ModFeedItem
 	/// </summary>
 	public bool SupportsUninstall { get; init; }
 
+	/// <summary>Whether switching to this release requires a new game. Patching it does not.</summary>
+	public bool RequiresNewGameOnUpdate { get; init; }
+
+	internal bool RequiresNewGameFrom(NuGetVersion installedVersion) =>
+		RequiresNewGameOnUpdate && !Includes(installedVersion);
+
 	/// <summary>
 	/// Every file installing the version may download: <see cref="ArchiveDownloadInfo"/>, then the files of the
 	/// <see cref="InstallSteps"/>' actions, including steps whose conditions may skip them, then each patch's archive and

@@ -17,6 +17,10 @@
 				Лаунчер предложит удалить эту версию: откатит шаги с «Можно откатить» в обратном порядке и удалит сам мод. Включайте, только если это полностью удаляет мод.
 			</MudText>
 		</MudItem>
+		<MudItem xs="12">
+			<MudSwitch @bind-Value="Item.RequiresNewGameOnUpdate" Label="Новая игра при обновлении до этой версии" Color="Color.Primary" />
+			<MudText Typo="Typo.caption">При установке только патчей этой версии предупреждение не появится.</MudText>
+		</MudItem>
 	</MudGrid>
 
 	<DownloadInfoEditor DownloadInfo="Item.ArchiveDownloadInfo" Label="Архив мода" />

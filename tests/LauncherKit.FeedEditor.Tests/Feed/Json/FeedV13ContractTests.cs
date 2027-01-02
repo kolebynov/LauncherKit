@@ -46,6 +46,7 @@ public sealed class FeedV13ContractTests
 	{
 		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
 		feed.Mods[0].DisplayName = new Dictionary<string, string> { ["ru"] = "Мод", ["en"] = "Mod" };
+		feed.Mods[0].Items[0].RequiresNewGameOnUpdate = true;
 		feed.Mods[0].DescriptionPath["en"] = "Mods/description.en.md";
 		feed.InstallComponents[0].Options[0].Description = new Dictionary<string, string> { ["ru"] = "4+ ГБ", ["en"] = "4 GB VRAM" };
 		feed.ModCategories[0].Title["en"] = "Graphics packs";
@@ -66,6 +67,8 @@ public sealed class FeedV13ContractTests
 			Assert.That(JsonNode.DeepEquals(launcher["InstallComponents"]![0]!["Options"]![0]!["Description"],
 				editor["InstallComponents"]![0]!["Options"]![0]!["Description"]), Is.True);
 			Assert.That(editor["Mods"]![0]!.AsObject().ContainsKey("OptionDescription"), Is.False);
+			Assert.That(runtimeFeed.Mods[0].Items[0].RequiresNewGameOnUpdate, Is.True);
+			Assert.That(editor["Mods"]![0]!.AsObject().ContainsKey("RequiresNewGameOnUpdate"), Is.False);
 			foreach (var field in new[] { "CategoryId", "IsDiscontinued", "RequiresNewGame" })
 			{
 				Assert.That(JsonNode.DeepEquals(launcher["Mods"]![0]![field], editor["Mods"]![0]![field]), Is.True, $"Mod {field}");

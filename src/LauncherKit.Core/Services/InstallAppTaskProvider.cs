@@ -204,7 +204,7 @@ public sealed class InstallAppTaskProvider : IInstallAppTaskProvider
 			.Select(x => new ModUpgrade(x.Mod, x.InstalledVersion!, x.TargetVersion))
 			.ToArray();
 		var newGameInstalls = installs
-			.Where(x => x.InstalledVersion == null && x.Mod.RequiresNewGame)
+			.Where(x => x.InstalledVersion == null ? x.Mod.RequiresNewGame : x.Item.RequiresNewGameFrom(x.InstalledVersion))
 			.Select(x => x.Mod)
 			.ToArray();
 		if (upgrades.Length > 0 || newGameInstalls.Length > 0)
@@ -414,10 +414,10 @@ public sealed class InstallAppTaskProvider : IInstallAppTaskProvider
 		}
 
 		// A newer version or a patch of the installed one that is not applied yet.
-		var isUpdateAvailable = modpackVersion != null &&
-		                        modFeed.Items.Any(x => x.GetLatestVersion() > installedVersion &&
-		                                               x.SupportedModpackVersion.Satisfies(modpackVersion));
-		return ModInstallState.Installed(isUpdateAvailable, installedFeedItem.SupportsUninstall);
+		var target = modpackVersion == null ? null : modFeed.FindLatestSupportedItem(modpackVersion);
+		var isUpdateAvailable = target != null && target.GetLatestVersion() > installedVersion;
+		return ModInstallState.Installed(isUpdateAvailable, installedFeedItem.SupportsUninstall,
+			isUpdateAvailable && target!.RequiresNewGameFrom(installedVersion));
 	}
 
 	/// <summary>

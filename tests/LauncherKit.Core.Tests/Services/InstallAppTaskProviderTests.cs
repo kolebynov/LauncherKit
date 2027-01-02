@@ -376,11 +376,12 @@ public sealed class InstallAppTaskProviderTests
 		Assert.That(state, Is.EqualTo(ModInstallState.Installed(expectedUpdate, expectedUninstall)));
 	}
 
-	[TestCase("2.0.0", true)]
-	[TestCase("2.1.0", true)]
-	[TestCase("2.2.0", false)]
-	public void GetModInstallState_InstalledVersionWithPatches_OffersUpdateWhilePatchesAreMissing(string installedVersion,
-		bool expectedUpdate)
+	[TestCase("1.0.0", true, true)]
+	[TestCase("2.0.0", true, false)]
+	[TestCase("2.1.0", true, false)]
+	[TestCase("2.2.0", false, false)]
+	public void GetModInstallState_FlaggedReleaseWithPatches_WarnsOnlyForFullUpdate(string installedVersion,
+		bool expectedUpdate, bool expectedWarning)
 	{
 		// Arrange
 		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
@@ -392,11 +393,11 @@ public sealed class InstallAppTaskProviderTests
 		var sut = mocker.CreateInstance<InstallAppTaskProvider>();
 
 		// Act
-		var state = sut.GetModInstallState(CreateMod([], [], v2Patches: [CreatePatch("2.1.0"), CreatePatch("2.2.0")]),
+		var state = sut.GetModInstallState(CreateMod([], [], v2Patches: [CreatePatch("2.1.0"), CreatePatch("2.2.0")], requiresNewGameOnUpdate: true),
 			NuGetVersion.Parse("3.0.0"));
 
-		// Assert: a patch version is found through its mod version, which never supports uninstalling.
-		Assert.That(state, Is.EqualTo(ModInstallState.Installed(expectedUpdate, isUninstallSupported: false)));
+		// Assert
+		Assert.That(state, Is.EqualTo(ModInstallState.Installed(expectedUpdate, isUninstallSupported: false, updateRequiresNewGame: expectedWarning)));
 	}
 
 	[Test]
@@ -621,16 +622,24 @@ public sealed class InstallAppTaskProviderTests
 		});
 	}
 
-	[TestCase(true)]
-	[TestCase(false)]
-	public async Task CreateModInstallWithDependenciesAppTask_FirstTimeDependencyRequiringNewGame_AsksToConfirmIt(bool accept)
+	[TestCase(true, false)]
+	[TestCase(false, false)]
+	[TestCase(true, true)]
+	[TestCase(false, true)]
+	public async Task CreateModInstallWithDependenciesAppTask_DependencyRequiringNewGame_AsksToConfirmIt(bool accept, bool update)
 	{
 		// Arrange
 		var mocker = CreateDependencyMocker();
-		var library = CreateLibrary(requiresNewGame: true);
-		var addon = CreateAddon(new ModDependencyAlternative("Library", VersionRange.Parse("[1.0.0, )")));
+		var library = update ? CreateMod([], [], requiresNewGameOnUpdate: true) : CreateLibrary(requiresNewGame: true);
+		var addon = CreateAddon(new ModDependencyAlternative(library.Name, VersionRange.Parse(update ? "[2.0.0, )" : "[1.0.0, )")));
 		SetupFeed(mocker, library, addon);
 		mocker.GetMock<IModOrganizerService>().Setup(x => x.IsModInstalled(It.IsAny<string>())).Returns(false);
+		if (update)
+		{
+			mocker.GetMock<IModOrganizerService>().Setup(x => x.IsModInstalled(library.Name)).Returns(true);
+			SetupInstalledVersions(mocker, (library.Name, "1.0.0"));
+			SetupUnfinishedInstallation(mocker, null);
+		}
 		var reserved = false;
 		var sut = mocker.CreateInstance<InstallAppTaskProvider>();
 		var appTask = await sut.CreateModInstallWithDependenciesAppTask(addon, null, Reservations(_ => reserved = true),
@@ -650,7 +659,7 @@ public sealed class InstallAppTaskProviderTests
 		// Assert
 		Assert.Multiple(() =>
 		{
-			Assert.That(asked!.Upgrades, Is.Empty);
+			Assert.That(asked!.Upgrades, Has.Count.EqualTo(update ? 1 : 0));
 			Assert.That(asked.NewGameInstalls, Is.EqualTo(new[] { library }));
 			Assert.That(reserved, Is.EqualTo(accept));
 			Assert.That(appTask.IsUnneeded!(), Is.EqualTo(!accept));
@@ -1716,7 +1725,7 @@ public sealed class InstallAppTaskProviderTests
 	/// </summary>
 	private static ModFeedData CreateMod(IReadOnlyList<InstallStep> v1Steps, IReadOnlyList<InstallStep> v2Steps,
 		bool v1SupportsUninstall = false, IReadOnlyList<ModPatchFeedItem>? v1Patches = null,
-		IReadOnlyList<ModPatchFeedItem>? v2Patches = null) => new()
+		IReadOnlyList<ModPatchFeedItem>? v2Patches = null, bool requiresNewGameOnUpdate = false) => new()
 	{
 		Name = "Mod",
 		CategoryId = "mods",
@@ -1736,6 +1745,7 @@ public sealed class InstallAppTaskProviderTests
 			new ModFeedItem
 			{
 				Version = NuGetVersion.Parse("2.0.0"),
+				RequiresNewGameOnUpdate = requiresNewGameOnUpdate,
 				ArchiveDownloadInfo = new DownloadInfo { S3Path = "Mods/mod-2.0.0.7z" },
 				Placement = new ModPlacement.UnderSeparator("Extras"),
 				InstallSteps = v2Steps,
