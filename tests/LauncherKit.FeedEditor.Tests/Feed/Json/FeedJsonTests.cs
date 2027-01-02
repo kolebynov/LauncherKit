@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using LauncherKit.Core;
 using LauncherKit.FeedEditor.Feed;
 using LauncherKit.FeedEditor.Feed.Json;
+using LauncherEdition = LauncherKit.Infrastructure.LauncherEdition;
 
 namespace LauncherKit.FeedEditor.Tests.Feed.Json;
 
@@ -22,6 +23,54 @@ public sealed class FeedJsonTests
 
 		// Assert
 		Assert.That(ThroughLauncher(result), Is.EqualTo(ThroughLauncher(storedJson)));
+	}
+
+	[Test]
+	public void Serialize_LauncherDownloads_WritesEditionMapWithOptionalHashesAndLauncherReadsIt()
+	{
+		// Arrange
+		var feed = new FeedModel
+		{
+			DefaultLanguage = "ru",
+			SkyrimDownloadInfo = new DownloadInfoModel { S3Path = "Skyrim.7z" },
+			SevenZipDownloadInfo = new DownloadInfoModel { S3Path = "7z.zip" },
+			Launchers =
+			{
+				new LauncherModel
+				{
+					Version = "1.20.0",
+					Downloads =
+					{
+						[nameof(LauncherEdition.Standard)] = new DownloadInfoModel { S3Path = "Launchers/Launcher_1.20.0.exe" },
+						[nameof(LauncherEdition.Community)] = new DownloadInfoModel
+						{
+							S3Path = "Launchers/Launcher-Community_1.20.0.exe", Hash = Hash,
+						},
+					},
+				},
+			},
+		};
+
+		// Act
+		var result = JsonNode.Parse(FeedJson.Serialize(feed))!;
+		var downloads = result["Launchers"]![0]!["Downloads"]!.AsObject();
+		var launcher = JsonNode.Parse(ThroughLauncher(result.ToJsonString()))!["Launchers"]![0]!["Downloads"]!.AsObject();
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(result["Launchers"]![0]!.AsObject().ContainsKey("DownloadInfo"), Is.False);
+			Assert.That(downloads.Select(x => x.Key), Is.EqualTo(new[]
+			{
+				nameof(LauncherEdition.Standard), nameof(LauncherEdition.Community),
+			}));
+			Assert.That(downloads[nameof(LauncherEdition.Standard)]!["S3Path"]!.GetValue<string>(), Is.EqualTo("Launchers/Launcher_1.20.0.exe"));
+			Assert.That(downloads[nameof(LauncherEdition.Standard)]!.AsObject().ContainsKey("Hash"), Is.False);
+			Assert.That(downloads[nameof(LauncherEdition.Community)]!["Hash"]!.GetValue<string>(), Is.EqualTo(Hash));
+			Assert.That(launcher[nameof(LauncherEdition.Standard)]!["S3Path"]!.GetValue<string>(), Is.EqualTo("Launchers/Launcher_1.20.0.exe"));
+			Assert.That(launcher[nameof(LauncherEdition.Community)]!["Hash"]!.GetValue<string>(), Is.EqualTo(Hash));
+			Assert.That(FeedValidator.Validate(FeedJson.Deserialize(result.ToJsonString())), Is.Empty);
+		});
 	}
 
 	[Test]
@@ -146,7 +195,10 @@ public sealed class FeedJsonTests
 			{
 				new LauncherModel
 				{
-					Version = "1.20.0", DownloadInfo = new DownloadInfoModel { S3Path = "l.exe" }, ChangelogPath = Text("c.md"), SupportsNewModpackVersions = true,
+					Version = "1.20.0",
+					Downloads = { [nameof(LauncherEdition.Standard)] = new DownloadInfoModel { S3Path = "l.exe" } },
+					ChangelogPath = Text("c.md"),
+					SupportsNewModpackVersions = true,
 				},
 			},
 			BetaVersions = { new BetaVersionModel { Hash = Hash, VersionRange = "[3.2.0-beta.1, 3.2.0)" } },
@@ -578,7 +630,15 @@ public sealed class FeedJsonTests
 		{
 			DefaultLanguage = "ru",
 			SkyrimDownloadInfo = new DownloadInfoModel { S3Path = "Skyrim.7z", Hash = "  " },
-			Launchers = { new LauncherModel { Version = "1.0.0", DownloadInfo = new DownloadInfoModel { S3Path = "l.exe" }, ChangelogPath = null } },
+			Launchers =
+			{
+				new LauncherModel
+				{
+					Version = "1.0.0",
+					Downloads = { [nameof(LauncherEdition.Standard)] = new DownloadInfoModel { S3Path = "l.exe" } },
+					ChangelogPath = null,
+				},
+			},
 			InstallComponents =
 			{
 				new InstallComponentModel
@@ -599,6 +659,9 @@ public sealed class FeedJsonTests
 		{
 			Assert.That(result["SkyrimDownloadInfo"]!.AsObject().ContainsKey("Hash"), Is.False);
 			Assert.That(result["Launchers"]![0]!.AsObject().ContainsKey("ChangelogPath"), Is.False);
+			Assert.That(result["Launchers"]![0]!.AsObject().ContainsKey("DownloadInfo"), Is.False);
+			Assert.That(result["Launchers"]![0]!["Downloads"]!.AsObject().Select(x => x.Key),
+				Is.EqualTo(new[] { nameof(LauncherEdition.Standard) }));
 			Assert.That(result["Mods"]![0]!.AsObject().ContainsKey("DisplayName"), Is.False);
 			Assert.That(result["Mods"]![0]!.AsObject().ContainsKey("OptionDescription"), Is.False);
 			Assert.That(result["InstallComponents"]![0]!["Options"]![0]!.AsObject().ContainsKey("Description"), Is.False);

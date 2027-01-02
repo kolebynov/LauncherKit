@@ -1,3 +1,4 @@
+using NuGet.Versioning;
 using LauncherKit.Core.Choices;
 using LauncherKit.Core.Feed.Install;
 using LauncherKit.Core.Feed.Mods;
@@ -23,6 +24,8 @@ public static class FeedValidator
 
 			text.DefaultLanguage = feed.DefaultLanguage;
 		}
+
+		ValidateLaunchers(feed.Launchers);
 
 		var categoryIds = new HashSet<string>(StringComparer.Ordinal);
 		foreach (var category in feed.ModCategories)
@@ -94,6 +97,55 @@ public static class FeedValidator
 			{
 				ValidateChoiceKeys(step);
 			}
+		}
+	}
+
+	/// <summary>
+	/// Checks that launcher versions are specified and unique, and that every release provides a non-null download for
+	/// one or both canonical edition keys.
+	/// </summary>
+	private static void ValidateLaunchers(IReadOnlyList<LauncherFeedRelease> launchers)
+	{
+		var versions = new HashSet<NuGetVersion>();
+		foreach (var launcher in launchers)
+		{
+			RequireLauncherVersion(launcher.Version, versions);
+			ValidateLauncherDownloads(launcher.Version, launcher.Downloads);
+		}
+	}
+
+	private static void RequireLauncherVersion(NuGetVersion? version, HashSet<NuGetVersion> versions)
+	{
+		if (version is null || !versions.Add(version))
+		{
+			throw new InvalidDataException("Launcher versions must be specified and unique.");
+		}
+	}
+
+	private static void ValidateLauncherDownloads(NuGetVersion version, IReadOnlyDictionary<string, DownloadInfo>? downloads)
+	{
+		if (downloads is not { Count: > 0 })
+		{
+			throw new InvalidDataException($"Launcher '{version}' must provide downloads for at least one edition.");
+		}
+
+		foreach (var (edition, download) in downloads)
+		{
+			if (!LauncherEditionKeys.IsKnown(edition))
+			{
+				throw new InvalidDataException(
+					$"Launcher '{version}' download edition '{edition}' must be {LauncherEditionKeys.Standard} or {LauncherEditionKeys.Community}.");
+			}
+
+			ValidateLauncherDownload(version, edition, download);
+		}
+	}
+
+	private static void ValidateLauncherDownload(NuGetVersion version, string edition, DownloadInfo? download)
+	{
+		if (download is null)
+		{
+			throw new InvalidDataException($"Launcher '{version}' download for edition '{edition}' must not be null.");
 		}
 	}
 

@@ -82,8 +82,8 @@ public sealed class LauncherModel : FeedEntity
 	[Description("NuGet version of the launcher installer, compared with the running launcher.")]
 	public string Version { get; set; } = string.Empty;
 
-	[Description("Launcher setup executable for this release.")]
-	public DownloadInfoModel DownloadInfo { get; set; } = new();
+	[Description("Launcher setup executables keyed by edition name: Standard and/or Community, at least one. Unknown keys are rejected; Version, ChangelogPath and SupportsNewModpackVersions are shared by the editions.")]
+	public Dictionary<string, DownloadInfoModel> Downloads { get; init => field = value ?? []; } = [];
 
 	/// <summary>Null means this launcher has no changelog.</summary>
 	[Description("Launcher changelog: bucket-relative Markdown path.")]

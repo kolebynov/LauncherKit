@@ -8,6 +8,7 @@ using LauncherKit.Core.AppTasks.InstallSteps;
 using LauncherKit.Core.AppTasks.MicroTasks;
 using LauncherKit.Core.AppTasks.ModpackComponents;
 using LauncherKit.Core.Backups;
+using LauncherKit.Core.Exceptions;
 using LauncherKit.Core.Extensions;
 using LauncherKit.Core.Feed;
 using LauncherKit.Core.Feed.Mods;
@@ -85,11 +86,15 @@ public sealed class AppTaskProvider : IAppTaskProvider
 		return new AppTask(
 			"RunGame", new AppTaskDescription.RunGame(launch.Name, launch.ProgramPath),
 			context =>
-			[
-				context.MicroTasksFactory.CreateDelegateMicroTask(
-					(_, ct) => StartGame(launch, ct),
-					microTaskDescription)
-			],
+			{
+				EnsureSkyrimInstallation();
+				return
+				[
+					context.MicroTasksFactory.CreateDelegateMicroTask(
+						(_, ct) => StartGame(launch, ct),
+						microTaskDescription)
+				];
+			},
 			newestModpackFeedItem != null
 				? [await CreateInstallModpackTaskInternal(newestModpackFeedItem, [], false, cancellationToken)]
 				: [],
@@ -189,24 +194,30 @@ public sealed class AppTaskProvider : IAppTaskProvider
 	{
 		var archiveName = modpackPatchFeedItem.DownloadInfo.FileName;
 		var versionFile = new SkyrimRelativePath(_product.ModpackVersionFile);
+		var skyrimTasks = await CreateSkyrimInstallDependenciesAsync(cancellationToken);
+		var sevenZipTask = await _prerequisitesAppTaskProvider.CreateInstallSevenZipTask(cancellationToken);
 		return new AppTask(
 			$"{InstallModpackPatchTaskIdPrefix}{modpackPatchFeedItem.Version}", new AppTaskDescription.InstallModpackPatch(modpackPatchFeedItem.Version),
 			context =>
-			[
-				context.MicroTasksFactory.CreateDownloadFileMicroTask(modpackPatchFeedItem.DownloadInfo),
-				context.MicroTasksFactory.CreateExtractSevenZipExceptMicroTask(
-					archiveName, SkyrimRelativePath.Root, versionFile.Path, MicroTaskDescription.ExtractModpackPatch.Instance),
-				// A patch is never rolled back, so its steps take no backups.
-				..context.ServiceProvider.GetRequiredService<IInstallStepsMicroTasksFactory>()
-					.CreateInstallMicroTasks(modpackPatchFeedItem.InstallSteps ?? [], null,
-						FrozenDictionary<string, NuGetVersion>.Empty),
-				context.MicroTasksFactory.CreateUpdateModpackVersionMicroTask(
-					archiveName, versionFile, modpackPatchFeedItem.Version),
-			],
+			{
+				EnsureSkyrimInstallation();
+				return
+				[
+					context.MicroTasksFactory.CreateDownloadFileMicroTask(modpackPatchFeedItem.DownloadInfo),
+					context.MicroTasksFactory.CreateExtractSevenZipExceptMicroTask(
+						archiveName, SkyrimRelativePath.Root, versionFile.Path, MicroTaskDescription.ExtractModpackPatch.Instance),
+					// A patch is never rolled back, so its steps take no backups.
+					..context.ServiceProvider.GetRequiredService<IInstallStepsMicroTasksFactory>()
+						.CreateInstallMicroTasks(modpackPatchFeedItem.InstallSteps ?? [], null,
+							FrozenDictionary<string, NuGetVersion>.Empty),
+					context.MicroTasksFactory.CreateUpdateModpackVersionMicroTask(
+						archiveName, versionFile, modpackPatchFeedItem.Version),
+				];
+			},
 			[
 				..precedingTasks,
-				await CreateInstallSkyrimTask(cancellationToken),
-				await _prerequisitesAppTaskProvider.CreateInstallSevenZipTask(cancellationToken),
+				..skyrimTasks,
+				sevenZipTask,
 			],
 			new DelegateCompleteVerifier(_ => ValueTask.FromResult(!forceUpdate && _modpackVersionProvider.InstalledModpackVersion is { } ver && ver >= modpackPatchFeedItem.Version)));
 	}
@@ -250,10 +261,13 @@ public sealed class AppTaskProvider : IAppTaskProvider
 				context => [context.MicroTasksFactory.CreateSelectModpackComponentsMicroTask(componentsOffer)], [], installedVerifier)]
 			: [];
 		var prerequisites = await _feedProvider.GetPrerequisites(cancellationToken);
+		var skyrimTasks = await CreateSkyrimInstallDependenciesAsync(cancellationToken);
+		var sevenZipTask = await _prerequisitesAppTaskProvider.CreateInstallSevenZipTask(cancellationToken);
 		var lastTask = new AppTask(
 			InstallModpackTaskId, new AppTaskDescription.InstallModpack(modpackFeedItem.Version),
 			context =>
 			{
+				EnsureSkyrimInstallation();
 				var microTasks = new List<IAppMicroTask>(5)
 				{
 					context.MicroTasksFactory.CreateDownloadFileMicroTask(modpackFeedItem.DownloadInfo),
@@ -290,9 +304,9 @@ public sealed class AppTaskProvider : IAppTaskProvider
 			},
 			[
 				..selectComponentsTasks,
-				await CreateInstallSkyrimTask(cancellationToken),
+				..skyrimTasks,
 				.._prerequisitesAppTaskProvider.InstallVcRedistTasks,
-				await _prerequisitesAppTaskProvider.CreateInstallSevenZipTask(cancellationToken),
+				sevenZipTask,
 			],
 			installedVerifier);
 
@@ -306,7 +320,11 @@ public sealed class AppTaskProvider : IAppTaskProvider
 			var id = component.Definition.Id;
 			lastTask = new AppTask(
 				$"{InstallModpackComponentTaskIdPrefix}{id}", new AppTaskDescription.InstallModpackComponent(id, component.Definition.Title),
-				context => selection.InstallTasks.GetValueOrDefault(id)?.MicroTasksProvider(context) ?? [],
+				context =>
+				{
+					EnsureSkyrimInstallation();
+					return selection.InstallTasks.GetValueOrDefault(id)?.MicroTasksProvider(context) ?? [];
+				},
 				[lastTask], installedVerifier)
 			{
 				IsUnneeded = () => selection.IsApplied && selection.InstallTasks.GetValueOrDefault(id) == null,
@@ -348,6 +366,40 @@ public sealed class AppTaskProvider : IAppTaskProvider
 			choice.IsDefault, markdownPath, feedData.ScreenshotPaths);
 	}
 
+	/// <summary>
+	/// Community installs into an existing Skyrim of the required version, so no Skyrim download task is created or
+	/// looked up; Standard keeps the feed's Skyrim installation task.
+	/// </summary>
+	private async ValueTask<AppTask[]> CreateSkyrimInstallDependenciesAsync(CancellationToken cancellationToken)
+	{
+		if (_product.Edition == LauncherEdition.Community)
+		{
+			return [];
+		}
+
+		return [await CreateInstallSkyrimTask(cancellationToken)];
+	}
+
+	/// <summary>
+	/// Both editions require the configured Skyrim installation before a modpack, patch, component or launch runs.
+	/// Standard installs a missing game in the task's dependency chain before the dependent task runs. Throwing leaves
+	/// the task failed in the queue so retrying re-checks the installation.
+	/// </summary>
+	private void EnsureSkyrimInstallation()
+	{
+		Exception? failure = _skyrimInstallationChecker.CheckSkyrimInstallation(_appSettings.SkyrimDirectory) switch
+		{
+			SkyrimInstallationCheckResult.Installed => (Exception?)null,
+			SkyrimInstallationCheckResult.Missing(var requiredVersion) => new SkyrimNotInstalledException(requiredVersion),
+			SkyrimInstallationCheckResult.VersionMismatch(var detectedVersion, var requiredVersion) =>
+				new SkyrimVersionMismatchException(detectedVersion, requiredVersion),
+		};
+		if (failure is not null)
+		{
+			throw failure;
+		}
+	}
+
 	private async ValueTask<AppTask> CreateInstallSkyrimTask(CancellationToken cancellationToken)
 	{
 		var skyrimDownloadInfo = await _feedProvider.GetSkyrimDownloadInfo(cancellationToken);
@@ -355,15 +407,43 @@ public sealed class AppTaskProvider : IAppTaskProvider
 		return new AppTask(
 			"InstallSkyrim", AppTaskDescription.InstallSkyrim.Instance,
 			context =>
-			[
-				context.MicroTasksFactory.CreateDownloadFileMicroTask(skyrimDownloadInfo),
-				context.MicroTasksFactory.CreateExtractSevenZipMicroTask(skyrimDownloadInfo.FileName, SkyrimRelativePath.Root,
-					MicroTaskDescription.InstallSkyrim.Instance),
-			],
+			{
+				ThrowIfIncompatibleSkyrimInstallation();
+				return GetInstallSkyrimMicroTasks(context, skyrimDownloadInfo);
+			},
 			[await _prerequisitesAppTaskProvider.CreateInstallSevenZipTask(cancellationToken)],
 			new DelegateCompleteVerifier(_ =>
 				ValueTask.FromResult(_skyrimInstallationChecker.CheckSkyrimDirectory(_appSettings.SkyrimDirectory)
 					is SkyrimDirectoryCheckResult.SkyrimDirectory)));
+	}
+
+	/// <summary>
+	/// Standard's install task may find a Skyrim installation that appeared after it was enqueued or before a retry. A
+	/// different version is never overwritten: the task fails and stays queued, so retrying after fixing the
+	/// installation completes it. The check also runs after the download, before extracting, so a game installed while
+	/// the archive downloads is left untouched.
+	/// </summary>
+	private IEnumerable<IAppMicroTask> GetInstallSkyrimMicroTasks(MicroTasksProviderContext context,
+		DownloadInfo skyrimDownloadInfo)
+	{
+		yield return context.MicroTasksFactory.CreateDownloadFileMicroTask(skyrimDownloadInfo);
+		ThrowIfIncompatibleSkyrimInstallation();
+		yield return context.MicroTasksFactory.CreateExtractSevenZipMicroTask(skyrimDownloadInfo.FileName,
+			SkyrimRelativePath.Root, MicroTaskDescription.InstallSkyrim.Instance);
+	}
+
+	private void ThrowIfIncompatibleSkyrimInstallation()
+	{
+		if (_skyrimInstallationChecker.CheckSkyrimInstallation(_appSettings.SkyrimDirectory) switch
+			{
+				SkyrimInstallationCheckResult.Installed => null,
+				SkyrimInstallationCheckResult.Missing => null,
+				SkyrimInstallationCheckResult.VersionMismatch(var detectedVersion, var requiredVersion) =>
+					new SkyrimVersionMismatchException(detectedVersion, requiredVersion),
+			} is { } failure)
+		{
+			throw failure;
+		}
 	}
 
 	/// <summary>

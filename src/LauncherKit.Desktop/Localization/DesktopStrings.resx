@@ -28,6 +28,9 @@
 	<data name="DirectoryNotWritable" xml:space="preserve"><value>The directory is not writable</value></data>
 	<data name="DirectoryRequired" xml:space="preserve"><value>Select a directory</value></data>
 	<data name="DirectorySkyrimConflict" xml:space="preserve"><value>The Skyrim directory must not overlap the launcher data directory</value></data>
+	<data name="DirectorySkyrimNotFound" xml:space="preserve"><value>Skyrim {0} was not found in {1}.</value></data>
+	<data name="DirectorySkyrimTitle" xml:space="preserve"><value>Skyrim installation problem</value></data>
+	<data name="DirectorySkyrimVersionMismatch" xml:space="preserve"><value>Skyrim {0} was found in {1}, but version {2} is required.</value></data>
 	<data name="DiscordDeveloper" xml:space="preserve"><value>Developer role found; all beta versions are available</value></data>
 	<data name="DiscordMember" xml:space="preserve"><value>Server member</value></data>
 	<data name="DiscordNotMember" xml:space="preserve"><value>You are not a member of the server</value></data>
@@ -51,6 +54,8 @@
 	<data name="ExceptionOAuthPort" xml:space="preserve"><value>The sign-in port is already in use. Sign-in may be open in another launcher window.</value></data>
 	<data name="ExceptionStoredFileAccessDenied" xml:space="preserve"><value>Access to file {0} was denied.</value></data>
 	<data name="ExceptionStoredFileInUse" xml:space="preserve"><value>File {0} is in use.</value></data>
+	<data name="ExceptionSkyrimNotInstalled" xml:space="preserve"><value>Skyrim {0} was not found. Install the required version of Skyrim, then click Retry.</value></data>
+	<data name="ExceptionSkyrimVersionMismatch" xml:space="preserve"><value>Skyrim {0} was found, but version {1} is required. Install the required version of Skyrim, then click Retry.</value></data>
 	<data name="ExceptionUnknown" xml:space="preserve"><value>The operation failed: {0}</value></data>
 	<data name="ExceptionUnsupportedMod" xml:space="preserve"><value>Mod {0} does not support modpack version {1}.</value></data>
 	<data name="ExtraDownloadSize" xml:space="preserve"><value>Additional download: {0}</value></data>
@@ -154,6 +159,14 @@
 
 Choose a writable location, such as a folder in your user profile.</value></data>
 	<data name="ComponentModOptionDescription" xml:space="preserve"><value>Install {0}</value></data>
+	<data name="SetupSkyrimNotFound" xml:space="preserve"><value>Skyrim {0} was not found in the selected folder.
+
+Select the folder containing the installed Skyrim Special Edition.</value></data>
+	<data name="SetupSkyrimVersionMismatch" xml:space="preserve"><value>Unsupported Skyrim version {0} was detected.
+
+The modpack requires Skyrim {1}.
+
+Install the required version and select its folder.</value></data>
   <data name="SetupUnsupportedVersion" xml:space="preserve"><value>Unsupported Skyrim version {0} was detected.
 
 The modpack requires Skyrim {1}.

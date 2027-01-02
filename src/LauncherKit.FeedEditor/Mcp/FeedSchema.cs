@@ -5,6 +5,7 @@ using System.Text.Json.Schema;
 using System.Text.Json.Serialization.Metadata;
 using LauncherKit.FeedEditor.Feed;
 using LauncherKit.FeedEditor.Feed.Json;
+using LauncherKit.Infrastructure;
 
 namespace LauncherKit.FeedEditor.Mcp;
 
@@ -249,6 +250,22 @@ public static class FeedSchema
 	private static void ApplyMetadata(Type owner, JsonPropertyInfo property, JsonNode field, bool required)
 	{
 		var name = property.Name;
+		if (owner == typeof(LauncherModel) && name == nameof(LauncherModel.Downloads))
+		{
+			// The map is closed: only the canonical edition names are allowed, and at least one must be present.
+			var downloadInfo = field["additionalProperties"]!.DeepClone();
+			field["properties"] = new JsonObject
+			{
+				[nameof(LauncherEdition.Standard)] = WithDescription(downloadInfo.DeepClone(),
+					"Launcher setup executable for the Standard edition; requires S3Path and Hash."),
+				[nameof(LauncherEdition.Community)] = WithDescription(downloadInfo,
+					"Launcher setup executable for the Community edition; requires S3Path and Hash."),
+			};
+			field["additionalProperties"] = false;
+			field["minProperties"] = 1;
+			return;
+		}
+
 		if (NonEmptyArrays.Contains((owner, name)))
 		{
 			field["minItems"] = 1;
@@ -287,6 +304,12 @@ public static class FeedSchema
 	{
 		field["minLength"] = 1;
 		field["pattern"] = NonBlankPattern;
+	}
+
+	private static JsonNode WithDescription(JsonNode schema, string description)
+	{
+		schema["description"] = description;
+		return schema;
 	}
 
 	private static void EnsureRequired(JsonArray required, string name)
@@ -427,6 +450,11 @@ public static class FeedSchema
 					throw new ArgumentException($"{fields.GetPath()} requires '{name}'.");
 				}
 			}
+		}
+
+		if (schema["minProperties"] is JsonValue minimum && fields.Count < minimum.GetValue<int>())
+		{
+			throw new ArgumentException($"{fields.GetPath()} must contain at least {minimum.GetValue<int>()} property(ies).");
 		}
 
 		foreach (var (name, value) in fields)

@@ -123,11 +123,12 @@ public sealed class FirstSetupViewModelTests
 		Assert.That(steps, Is.EqualTo(new[] { early, tieFirst, tieSecond, late }));
 	}
 
-	[Test]
-	public void KitProviders_DirectoriesSetAndCheckSucceeded_CreateNoSteps()
+	[TestCase(LauncherEdition.Standard)]
+	[TestCase(LauncherEdition.Community)]
+	public void KitProviders_DirectoriesSetAndCheckSucceeded_CreateNoSteps(LauncherEdition edition)
 	{
-		// Arrange
-		var mocker = CreateMocker(new AppSettings { SkyrimDirectory = "Skyrim", AppDataDirectory = "Data" });
+		// Arrange: a saved Skyrim folder is accepted without checking for an installed executable, so Home opens normally.
+		var mocker = CreateMocker(new AppSettings { SkyrimDirectory = "Skyrim", AppDataDirectory = "Data" }, edition);
 		mocker.GetMock<IGlobalKeyValueStorage>().Setup(x => x.HasKey(AvailabilityCheckState.CheckSucceededKey)).Returns(true);
 
 		// Act
@@ -356,8 +357,110 @@ public sealed class FirstSetupViewModelTests
 		{
 			Assert.That(sut.CurrentStep, Is.SameAs(skyrimStep));
 			Assert.That(skyrimStep.Error!.DetectedSkyrimVersion, Is.EqualTo(detected));
+			Assert.That(skyrimStep.Error.RequiredSkyrimVersion, Is.EqualTo(new Version(1, 5, 97, 0)));
+			Assert.That(skyrimStep.Error.Edition, Is.EqualTo(LauncherEdition.Standard));
 			Assert.That(context.Settings.App.SkyrimDirectory, Is.Null);
 		});
+	}
+
+	[Test]
+	public async Task SkyrimStep_CommunityMissingSkyrim_ExposesNotFoundErrorAndStays()
+	{
+		// Arrange
+		using var directory = new TempDirectory();
+		var required = new Version(1, 5, 97, 0);
+		var mocker = CreateMocker(new AppSettings(), LauncherEdition.Community);
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.Setup(x => x.CheckSkyrimInstallation(directory.Path))
+			.Returns(new SkyrimInstallationCheckResult.Missing(required));
+		var steps = CreateKitSteps(mocker, out var context);
+		var sut = CreateSut(mocker, context, steps);
+		await sut.Start();
+		var skyrimStep = (SkyrimDirectorySetupStepViewModel)sut.CurrentStep!;
+		skyrimStep.Directory.SelectedDirectory = directory.Path;
+
+		// Act
+		await skyrimStep.NextCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.CurrentStep, Is.SameAs(skyrimStep));
+			Assert.That(skyrimStep.Error, Is.Not.Null);
+			Assert.That(skyrimStep.Error!.DetectedSkyrimVersion, Is.Null);
+			Assert.That(skyrimStep.Error.RequiredSkyrimVersion, Is.EqualTo(required));
+			Assert.That(skyrimStep.Error.Edition, Is.EqualTo(LauncherEdition.Community));
+			Assert.That(context.Settings.App.SkyrimDirectory, Is.Null);
+		});
+		mocker.GetMock<IDirectoryPreparationService>().Verify(
+			x => x.PrepareChosenDirectories(It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+	}
+
+	[Test]
+	public async Task SkyrimStep_CommunityVersionMismatch_ExposesDetectedAndRequiredVersionsAndStays()
+	{
+		// Arrange
+		using var directory = new TempDirectory();
+		var required = new Version(1, 5, 97, 0);
+		var detected = new Version(1, 6, 1170, 0);
+		var mocker = CreateMocker(new AppSettings(), LauncherEdition.Community);
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.Setup(x => x.CheckSkyrimInstallation(directory.Path))
+			.Returns(new SkyrimInstallationCheckResult.VersionMismatch(detected, required));
+		var steps = CreateKitSteps(mocker, out var context);
+		var sut = CreateSut(mocker, context, steps);
+		await sut.Start();
+		var skyrimStep = (SkyrimDirectorySetupStepViewModel)sut.CurrentStep!;
+		skyrimStep.Directory.SelectedDirectory = directory.Path;
+
+		// Act
+		await skyrimStep.NextCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(sut.CurrentStep, Is.SameAs(skyrimStep));
+			Assert.That(skyrimStep.Error, Is.Not.Null);
+			Assert.That(skyrimStep.Error!.DetectedSkyrimVersion, Is.EqualTo(detected));
+			Assert.That(skyrimStep.Error.RequiredSkyrimVersion, Is.EqualTo(required));
+			Assert.That(skyrimStep.Error.Edition, Is.EqualTo(LauncherEdition.Community));
+			Assert.That(context.Settings.App.SkyrimDirectory, Is.Null);
+		});
+		mocker.GetMock<IDirectoryPreparationService>().Verify(
+			x => x.PrepareChosenDirectories(It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+	}
+
+	[Test]
+	public async Task SkyrimStep_CommunityValidInstallation_DoesNotAppendSkyrimSuffixAndAdvances()
+	{
+		// Arrange
+		using var directory = new TempDirectory();
+		var required = new Version(1, 5, 97, 0);
+		var mocker = CreateMocker(new AppSettings(), LauncherEdition.Community);
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.Setup(x => x.CheckSkyrimInstallation(directory.Path))
+			.Returns(SkyrimInstallationCheckResult.Installed.Instance);
+		var steps = CreateKitSteps(mocker, out var context);
+		var sut = CreateSut(mocker, context, steps);
+		await sut.Start();
+		var skyrimStep = (SkyrimDirectorySetupStepViewModel)sut.CurrentStep!;
+
+		// Act
+		skyrimStep.Directory.SelectDirectory(directory.Path);
+		var selectedDirectory = skyrimStep.Directory.SelectedDirectory;
+		await skyrimStep.NextCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(selectedDirectory, Is.EqualTo(directory.Path));
+			Assert.That(skyrimStep.Error, Is.Null);
+			Assert.That(context.Settings.App.SkyrimDirectory, Is.EqualTo(directory.Path));
+		});
+		mocker.GetMock<IDirectoryPreparationService>()
+			.Verify(x => x.PrepareChosenDirectories(directory.Path, null), Times.Once);
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.Verify(x => x.CheckSkyrimDirectory(It.IsAny<string?>()), Times.Never);
 	}
 
 	[Test]
@@ -617,9 +720,14 @@ public sealed class FirstSetupViewModelTests
 		IReadOnlyList<SetupStepViewModel> steps) =>
 		new(steps, context, mocker.Get<ISettingsService>());
 
-	private static AutoMocker CreateMocker(AppSettings app)
+	private static AutoMocker CreateMocker(AppSettings app, LauncherEdition edition = LauncherEdition.Standard)
 	{
 		var mocker = ProductTestSupport.CreateMocker();
+		if (edition != LauncherEdition.Standard)
+		{
+			OptionsStubs.Options(mocker, ProductTestSupport.CreateProduct(edition: edition));
+		}
+
 		mocker.Use<IUiDispatcher>(ImmediateUiDispatcher.Instance);
 		mocker.GetMock<ISkyrimDirectoryFinder>().Setup(x => x.FindSkyrimDirectory()).Returns((string?)null);
 		var storage = mocker.GetMock<IGlobalKeyValueStorage>();

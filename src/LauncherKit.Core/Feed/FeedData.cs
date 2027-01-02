@@ -21,7 +21,8 @@ public sealed class FeedData
 
 	public required IReadOnlyList<ModpackChangelogFeedItem> ModpackChangelogs { get; init; } = [];
 
-	public required IReadOnlyList<LauncherFeedItem> Launchers { get; init; } = [];
+	/// <summary>Launcher releases as published, each with downloads keyed by edition name.</summary>
+	public required IReadOnlyList<LauncherFeedRelease> Launchers { get; init; } = [];
 
 	/// <summary>Sections of the mod cards, in display order.</summary>
 	public IReadOnlyList<ModCategoryFeedData> ModCategories { get; init; } = [];

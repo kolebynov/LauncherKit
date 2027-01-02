@@ -11,14 +11,23 @@ namespace LauncherKit.Build;
 /// Reusable NUKE publish, test, installer and editor components. Consumers provide their project names and product
 /// props (<see cref="ProductPropsFile"/>); the version and installer output name are read from those props, and the
 /// installer is built from them by the kit's WiX projects (kit/installer). No fallback product identity is supplied.
+/// The build edition is selected with <c>--launcher-edition</c> (Standard by default, or Community) and forwarded to
+/// the launcher publish; each edition has its own default artifact root so <see cref="Clean"/> deletes only its own
+/// output.
 /// </summary>
 public abstract class LauncherBuild : NukeBuild
 {
+	private const string StandardEdition = "Standard";
+	private const string CommunityEdition = "Community";
+
 	[Parameter("Configuration to build - Default is Release")]
 	protected readonly string Configuration = "Release";
 
-	[Parameter]
-	protected readonly AbsolutePath ArtifactsDirectory = RootDirectory / "out";
+	[Parameter("Artifacts root directory - Default is out for Standard and out-community for Community")]
+	protected readonly AbsolutePath? ArtifactsDirectory;
+
+	[Parameter("Launcher edition: Standard or Community - Default is Standard")]
+	protected readonly string LauncherEdition = StandardEdition;
 
 	[Parameter("Version suffix appended to the launcher version, e.g. 'beta.42' - Default is none (stable)")]
 	protected readonly string? VersionSuffix;
@@ -46,11 +55,13 @@ public abstract class LauncherBuild : NukeBuild
 	protected string Version => string.IsNullOrWhiteSpace(VersionSuffix)
 		? VersionPrefix
 		: $"{VersionPrefix}-{VersionSuffix}";
-	protected AbsolutePath PublishDirectory => ArtifactsDirectory / "publish";
+	protected string Edition => ParseEdition(LauncherEdition);
+	protected AbsolutePath ArtifactsRoot => ArtifactsDirectory ?? RootDirectory / GetDefaultArtifactsDirectoryName(Edition);
+	protected AbsolutePath PublishDirectory => ArtifactsRoot / "publish";
 	protected AbsolutePath LauncherPublishDirectory => PublishDirectory / "Launcher";
 
 	public Target Clean => _ => _
-		.Executes(() => ArtifactsDirectory.DeleteDirectory());
+		.Executes(() => ArtifactsRoot.DeleteDirectory());
 
 	public Target Test => _ => _
 		.Executes(() =>
@@ -60,7 +71,7 @@ public abstract class LauncherBuild : NukeBuild
 				.SetConfiguration(Configuration)
 				.EnableNoLogo()
 				.SetLoggers("trx")
-				.SetResultsDirectory(ArtifactsDirectory / "test-results")
+				.SetResultsDirectory(ArtifactsRoot / "test-results")
 				.SetDataCollector("XPlat Code Coverage"));
 		});
 
@@ -75,6 +86,7 @@ public abstract class LauncherBuild : NukeBuild
 				.SetOutput(LauncherPublishDirectory)
 				.SetVersionSuffix(VersionSuffix)
 				.SetSelfContained(true)
+				.SetProperty("LauncherEdition", Edition)
 				.SetProperty("PublishAot", true)
 				// A global property prevents environment variables from enabling the development API in releases.
 				.SetProperty("EnableDevAutomation", false));
@@ -93,9 +105,11 @@ public abstract class LauncherBuild : NukeBuild
 
 	/// <summary>
 	/// Builds the launcher's per-user MSI (the consumer's LauncherInstallerProject or the kit's default) and the Burn
-	/// bundle chaining it from the launcher publish output, and copies them to <c>out/{name}_{version}.msi</c> and
-	/// <c>out/{name}_{version}.exe</c> (the setup the feed and the releases distribute), where {name} is the product's
-	/// <c>LauncherInstallerOutputName</c>.
+	/// bundle chaining it from the launcher publish output, and copies them to the edition's artifacts root as
+	/// <c>{name}_{version}.msi</c>/<c>{name}_{version}.exe</c> for Standard and
+	/// <c>{name}-Community_{version}.msi</c>/<c>{name}-Community_{version}.exe</c> for Community (the setup the feed and
+	/// the releases distribute), where {name} is the product's literal <c>LauncherInstallerOutputName</c>. Standard
+	/// copies to <c>out/</c> and Community to <c>out-community/</c> unless <c>--artifacts-directory</c> is supplied.
 	/// </summary>
 	public Target PublishInstaller => _ => _
 		.DependsOn(CleanLauncherSymbols)
@@ -113,9 +127,9 @@ public abstract class LauncherBuild : NukeBuild
 				.SetProperty("LauncherPublishDirectory", LauncherPublishDirectory)
 				.SetProperty("OutDir", installerOutputDirectory + Path.DirectorySeparatorChar));
 			(installerOutputDirectory / $"{outputName}.msi").Copy(
-				ArtifactsDirectory / $"{outputName}_{Version}.msi", ExistsPolicy.FileOverwrite);
+				ArtifactsRoot / GetInstallerArtifactFileName(outputName, Edition, Version, "msi"), ExistsPolicy.FileOverwrite);
 			(installerOutputDirectory / $"{outputName}.exe").Copy(
-				ArtifactsDirectory / $"{outputName}_{Version}.exe", ExistsPolicy.FileOverwrite);
+				ArtifactsRoot / GetInstallerArtifactFileName(outputName, Edition, Version, "exe"), ExistsPolicy.FileOverwrite);
 		});
 
 	public Target PublishConsoleCollector => _ => _
@@ -129,7 +143,7 @@ public abstract class LauncherBuild : NukeBuild
 				.SetRuntime(Runtime)
 				.SetOutput(collectorPublishDirectory)
 				.SetVersionSuffix(VersionSuffix));
-			(collectorPublishDirectory / GetExecutableName(CollectorExecutableName)).CopyToDirectory(ArtifactsDirectory);
+			(collectorPublishDirectory / GetExecutableName(CollectorExecutableName)).CopyToDirectory(ArtifactsRoot);
 		});
 
 	public Target PublishConsoleHelper => _ => _
@@ -143,8 +157,9 @@ public abstract class LauncherBuild : NukeBuild
 		});
 
 	/// <summary>
-	/// Publishes a self-contained editor to out/FeedEditor-{runtime}. Blazor and MudBlazor require reflection;
-	/// the editor is not trimmed and remains separate from the consumer's default release targets.
+	/// Publishes a self-contained editor to the edition's artifacts root as <c>FeedEditor-{runtime}</c>. Blazor and
+	/// MudBlazor require reflection; the editor is not trimmed and remains separate from the consumer's default release
+	/// targets.
 	/// </summary>
 	public Target PublishFeedEditor => _ => _
 		.DependsOn(Clean)
@@ -154,7 +169,7 @@ public abstract class LauncherBuild : NukeBuild
 				.SetProject(GetProjectPath(FeedEditorProjectName))
 				.SetConfiguration(Configuration)
 				.SetRuntime(Runtime)
-				.SetOutput(ArtifactsDirectory / $"FeedEditor-{Runtime}")
+				.SetOutput(ArtifactsRoot / $"FeedEditor-{Runtime}")
 				.SetVersionSuffix(VersionSuffix)
 				.SetSelfContained(true)
 				.SetProperty("LauncherProductProps", ProductPropsFile));
@@ -165,6 +180,23 @@ public abstract class LauncherBuild : NukeBuild
 
 	protected string ProductProperty(string name) =>
 		XDocument.Load(ProductPropsFile).Descendants(name).Single().Value.Trim();
+
+	private static string ParseEdition(string? value) => value switch
+	{
+		StandardEdition => StandardEdition,
+		CommunityEdition => CommunityEdition,
+		_ => throw new ArgumentException(
+			$"Unknown launcher edition '{value}'. Valid values are {StandardEdition} and {CommunityEdition}.", nameof(value)),
+	};
+
+	private static string GetDefaultArtifactsDirectoryName(string edition) =>
+		ParseEdition(edition) == CommunityEdition ? "out-community" : "out";
+
+	private static string GetInstallerArtifactFileName(string installerOutputName, string edition, string version, string extension)
+	{
+		var baseName = ParseEdition(edition) == CommunityEdition ? $"{installerOutputName}-Community" : installerOutputName;
+		return $"{baseName}_{version}.{extension}";
+	}
 
 	private static string GetExecutableName(string name) => OperatingSystem.IsWindows() ? $"{name}.exe" : name;
 }

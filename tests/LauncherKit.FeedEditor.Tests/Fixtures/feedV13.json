@@ -168,65 +168,87 @@
   },
   "Launchers": [
     {
-      "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.19.1.exe",
-        "Hash": "E52A65E70C241452B46F4F7C75D6DF6AC2602A71FB9FE487E63DC2C793163C42"
+      "Downloads": {
+        "Standard": {
+          "S3Path": "Launchers/Launcher_1.19.1.exe",
+          "Hash": "E52A65E70C241452B46F4F7C75D6DF6AC2602A71FB9FE487E63DC2C793163C42"
+        },
+        "Community": {
+          "S3Path": "Launchers/Launcher-Community_1.19.1.exe",
+          "Hash": "C8A0140F1198141C1FBE24F4976FBC235E18B88E3E4976A8B511442E2AFC9A35"
+        }
       },
       "Version": "1.19.1"
     },
     {
-      "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.19.0.exe",
-        "Hash": "8E35DAFF9495D042672717038A5C73D31ABFC305FA8492CD5FF7E1F51368F07A"
+      "Downloads": {
+        "Standard": {
+          "S3Path": "Launchers/Launcher_1.19.0.exe",
+          "Hash": "8E35DAFF9495D042672717038A5C73D31ABFC305FA8492CD5FF7E1F51368F07A"
+        }
       },
       "Version": "1.19.0"
     },
     {
-      "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.18.0.exe",
-        "Hash": "4EDB90C21E7A0779AAF8F60FB35E110A9C7A66557716A0C46ABC81DE0A9487E2"
+      "Downloads": {
+        "Standard": {
+          "S3Path": "Launchers/Launcher_1.18.0.exe",
+          "Hash": "4EDB90C21E7A0779AAF8F60FB35E110A9C7A66557716A0C46ABC81DE0A9487E2"
+        }
       },
       "Version": "1.18.0"
     },
     {
-      "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.17.0.exe",
-        "Hash": "88BF7BE2C6A5206A38F9B5731D570F8191CBC1921BDE50A22DE42A29133FC056"
+      "Downloads": {
+        "Standard": {
+          "S3Path": "Launchers/Launcher_1.17.0.exe",
+          "Hash": "88BF7BE2C6A5206A38F9B5731D570F8191CBC1921BDE50A22DE42A29133FC056"
+        }
       },
       "Version": "1.17.0"
     },
     {
-      "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.16.0.exe",
-        "Hash": "FAB8D32DE295816775080E4161D660CB9A8C5C7A287A964D442BE13E00F4D1A9"
+      "Downloads": {
+        "Standard": {
+          "S3Path": "Launchers/Launcher_1.16.0.exe",
+          "Hash": "FAB8D32DE295816775080E4161D660CB9A8C5C7A287A964D442BE13E00F4D1A9"
+        }
       },
       "Version": "1.16.0"
     },
     {
-      "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.15.3.exe",
-        "Hash": "CB0DF6AA7A503A055827158C46B145ECEBAA799DEB9B5BDC6E73C0AE532EEBD3"
+      "Downloads": {
+        "Standard": {
+          "S3Path": "Launchers/Launcher_1.15.3.exe",
+          "Hash": "CB0DF6AA7A503A055827158C46B145ECEBAA799DEB9B5BDC6E73C0AE532EEBD3"
+        }
       },
       "Version": "1.15.3"
     },
     {
-      "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.15.2.exe",
-        "Hash": "56D79C0D1005B7ED7779EA91FB3DD3DB0CA5131E0AEC49F41B342344CE3E56B7"
+      "Downloads": {
+        "Standard": {
+          "S3Path": "Launchers/Launcher_1.15.2.exe",
+          "Hash": "56D79C0D1005B7ED7779EA91FB3DD3DB0CA5131E0AEC49F41B342344CE3E56B7"
+        }
       },
       "Version": "1.15.2"
     },
     {
-      "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.15.1.exe",
-        "Hash": "2C490B13BAA0688320BE8EF5C35DB7E350E5DDDCC2427E84B135E9AFB50E4B35"
+      "Downloads": {
+        "Standard": {
+          "S3Path": "Launchers/Launcher_1.15.1.exe",
+          "Hash": "2C490B13BAA0688320BE8EF5C35DB7E350E5DDDCC2427E84B135E9AFB50E4B35"
+        }
       },
       "Version": "1.15.1"
     },
     {
-      "DownloadInfo": {
-        "S3Path": "Launchers/Launcher_1.15.0.exe",
-        "Hash": "75D2FFCA12C315D790C07C9F91E0862AEBCB4BC5E8BC0704FCF7E7635DFC6180"
+      "Downloads": {
+        "Standard": {
+          "S3Path": "Launchers/Launcher_1.15.0.exe",
+          "Hash": "75D2FFCA12C315D790C07C9F91E0862AEBCB4BC5E8BC0704FCF7E7635DFC6180"
+        }
       },
       "Version": "1.15.0"
     }

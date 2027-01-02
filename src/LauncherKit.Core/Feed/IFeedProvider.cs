@@ -36,6 +36,10 @@ public interface IFeedProvider
 
 	ValueTask<BetaAccessRoles> GetBetaAccessRoles(CancellationToken cancellationToken);
 
+	/// <summary>
+	/// Launcher releases that offer a download for the running product edition, in feed order, resolved to that
+	/// edition's single <see cref="LauncherFeedItem.DownloadInfo"/>; a release without one is left out with no fallback.
+	/// </summary>
 	ValueTask<IReadOnlyList<LauncherFeedItem>> GetLauncherFeedItems(CancellationToken cancellationToken);
 
 	/// <summary>Every mod of the feed, including discontinued ones, in display order within each category.</summary>

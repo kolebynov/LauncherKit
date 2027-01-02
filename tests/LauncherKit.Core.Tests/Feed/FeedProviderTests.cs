@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using NuGet.Versioning;
 using R3;
 using RichardSzalay.MockHttp;
 using LauncherKit.Core.Discord;
@@ -11,7 +12,9 @@ using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
 using LauncherKit.Core.Settings;
 using LauncherKit.Core.Tests.TestSupport;
+using LauncherKit.Core.Update;
 using LauncherKit.Core.Utils;
+using LauncherKit.Infrastructure;
 using LauncherKit.TestSupport;
 
 namespace LauncherKit.Core.Tests.Feed;
@@ -31,6 +34,7 @@ public sealed class FeedProviderTests
 			.Setup(x => x.Get("ActivatedBetaCodes"))
 			.Returns("[\"early-access\"]");
 		OptionsStubs.Options(mocker, new FeedSettings { FeedPath = FeedPath });
+		OptionsStubs.Options(mocker, ProductTestSupport.CreateProduct());
 		mocker.GetMock<IDiscordAccountService>().SetupGet(x => x.LinkedAccountChanged).Returns(Observable.Empty<Unit>());
 		using var sut = mocker.CreateInstance<FeedProvider>();
 
@@ -268,8 +272,218 @@ public sealed class FeedProviderTests
 		Assert.Multiple(() =>
 		{
 			Assert.That(launchers.Select(x => x.Version.ToNormalizedString()), Is.EqualTo(new[] { "1.2.3" }));
+			Assert.That(launchers.Select(x => x.DownloadInfo.S3Path), Is.EqualTo(new[] { "launcher/1.2.3.7z" }));
 			Assert.That(skyrimFromCachedFeed.S3Path, Is.EqualTo("skyrim/skyrim.7z"));
 		});
+		handler.VerifyNoOutstandingExpectation();
+	}
+
+	[Test]
+	public async Task GetLauncherFeedItems_StandardEdition_ReturnsOnlyStandardReleasesAndDownloads()
+	{
+		// Arrange
+		using var handler = MockHttpClientFactory.StrictHandler();
+		handler.When(HttpMethod.Get, FeedUrl).Respond("application/json", EditionFeedJson);
+		var mocker = CreateMocker(handler, new FakeTimeProvider(), LauncherEdition.Standard);
+		using var sut = mocker.CreateInstance<FeedProvider>();
+
+		// Act
+		var launchers = await sut.GetLauncherFeedItems(CancellationToken.None);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(launchers.Select(x => x.Version.ToNormalizedString()),
+				Is.EqualTo(new[] { "1.5.0", "1.3.0", "1.2.0" }));
+			Assert.That(launchers.Select(x => x.DownloadInfo.S3Path), Is.EqualTo(new[]
+			{
+				"launcher/1.5.0-standard.exe", "launcher/1.3.0-standard.exe", "launcher/1.2.0-standard.exe",
+			}));
+			Assert.That(launchers.Select(x => x.ChangelogPath?.Resolve()),
+				Is.EqualTo(new[] { "changelog/1.5.0.md", "changelog/1.3.0.md", "changelog/1.2.0.md" }));
+			Assert.That(launchers.Select(x => x.SupportsNewModpackVersions), Is.EqualTo(new[] { false, false, false }));
+		});
+	}
+
+	[Test]
+	public async Task GetLauncherFeedItems_CommunityEdition_SkipsOtherEditionReleasesAndUsesCommunityDownloads()
+	{
+		// Arrange
+		using var handler = MockHttpClientFactory.StrictHandler();
+		handler.When(HttpMethod.Get, FeedUrl).Respond("application/json", EditionFeedJson);
+		var mocker = CreateMocker(handler, new FakeTimeProvider(), LauncherEdition.Community);
+		using var sut = mocker.CreateInstance<FeedProvider>();
+
+		// Act
+		var launchers = await sut.GetLauncherFeedItems(CancellationToken.None);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(launchers.Select(x => x.Version.ToNormalizedString()),
+				Is.EqualTo(new[] { "2.0.0", "1.4.0", "1.3.0" }));
+			Assert.That(launchers.Select(x => x.DownloadInfo.S3Path), Is.EqualTo(new[]
+			{
+				"launcher/2.0.0-community.exe", "launcher/1.4.0-community.exe", "launcher/1.3.0-community.exe",
+			}));
+			Assert.That(launchers.Select(x => x.ChangelogPath?.Resolve()),
+				Is.EqualTo(new[] { "changelog/2.0.0.md", "changelog/1.4.0.md", "changelog/1.3.0.md" }));
+			Assert.That(launchers.Select(x => x.SupportsNewModpackVersions), Is.EqualTo(new[] { true, true, false }));
+		});
+	}
+
+	[Test]
+	public async Task GetLauncherFeedItems_NoReleaseForEdition_ReturnsEmpty()
+	{
+		// Arrange
+		using var handler = MockHttpClientFactory.StrictHandler();
+		handler.When(HttpMethod.Get, FeedUrl).Respond("application/json", CommunityOnlyFeedJson);
+		var mocker = CreateMocker(handler, new FakeTimeProvider(), LauncherEdition.Standard);
+		using var sut = mocker.CreateInstance<FeedProvider>();
+
+		// Act
+		var launchers = await sut.GetLauncherFeedItems(CancellationToken.None);
+
+		// Assert
+		Assert.That(launchers, Is.Empty);
+	}
+
+	[Test]
+	public async Task GetLauncherFeedItems_CommunityEditionWithOnlyStandardReleases_ReturnsEmpty()
+	{
+		// Arrange
+		using var handler = MockHttpClientFactory.StrictHandler();
+		handler.When(HttpMethod.Get, FeedUrl).Respond("application/json", FeedJson);
+		var mocker = CreateMocker(handler, new FakeTimeProvider(), LauncherEdition.Community);
+		using var sut = mocker.CreateInstance<FeedProvider>();
+
+		// Act
+		var launchers = await sut.GetLauncherFeedItems(CancellationToken.None);
+
+		// Assert
+		Assert.That(launchers, Is.Empty);
+	}
+
+	[Test]
+	public async Task GetLauncherFeedItems_CachedFeed_ProjectsResolvedReleasesOnce()
+	{
+		// Arrange
+		using var handler = MockHttpClientFactory.StrictHandler();
+		handler.When(HttpMethod.Get, FeedUrl).Respond("application/json", EditionFeedJson);
+		var mocker = CreateMocker(handler, new FakeTimeProvider(), LauncherEdition.Community);
+		using var sut = mocker.CreateInstance<FeedProvider>();
+
+		// Act
+		var first = await sut.GetLauncherFeedItems(CancellationToken.None);
+		var second = await sut.GetLauncherFeedItems(CancellationToken.None);
+
+		// Assert
+		Assert.That(second, Is.SameAs(first));
+	}
+
+	[TestCase(LauncherEdition.Standard, "1.5.0", false, "launcher/1.5.0-standard.exe", "changelog/1.5.0.md")]
+	[TestCase(LauncherEdition.Community, "2.0.0", true, "launcher/2.0.0-community.exe", "changelog/2.0.0.md")]
+	public async Task GetLauncherUpdateInfo_SkippedReleases_SelectsNewestMatchingAndOnlyMatchingFlagsAndChangelog(
+		LauncherEdition edition, string expectedVersion, bool expectedSupportsNewModpackVersions,
+		string expectedDownload, string expectedChangelog)
+	{
+		// Arrange
+		using var handler = MockHttpClientFactory.StrictHandler();
+		handler.When(HttpMethod.Get, FeedUrl).Respond("application/json", EditionFeedJson);
+		var mocker = CreateMocker(handler, new FakeTimeProvider(), edition);
+		mocker.GetMock<IAppVersionProvider>().SetupGet(x => x.Version).Returns(NuGetVersion.Parse("1.0.0"));
+		using var feedProvider = mocker.CreateInstance<FeedProvider>();
+		mocker.Use<IFeedProvider>(feedProvider);
+		var sut = mocker.CreateInstance<UpdateProvider>();
+
+		// Act
+		var result = await sut.GetLauncherUpdateInfo(CancellationToken.None);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(result?.NewestLauncher.Version.ToNormalizedString(), Is.EqualTo(expectedVersion));
+			Assert.That(result?.NewestLauncher.DownloadInfo.S3Path, Is.EqualTo(expectedDownload));
+			Assert.That(result?.NewestLauncher.ChangelogPath?.Resolve(), Is.EqualTo(expectedChangelog));
+			Assert.That(result?.SupportsNewModpackVersions, Is.EqualTo(expectedSupportsNewModpackVersions));
+		});
+	}
+
+	[TestCase("{}")]
+	[TestCase("""{ "Other": { "S3Path": "launcher/other.exe" } }""")]
+	[TestCase("""{ "standard": { "S3Path": "launcher/lower.exe" } }""")]
+	[TestCase("""{ "COMMUNITY": { "S3Path": "launcher/upper.exe" } }""")]
+	[TestCase("""{ "Standard": null }""")]
+	[TestCase("null")]
+	public async Task GetLauncherFeedItems_InvalidLauncherDownloads_FailsLoadAndReturnsDefaultFeed(string downloads)
+	{
+		// Arrange
+		using var handler = MockHttpClientFactory.StrictHandler();
+		handler.When(HttpMethod.Get, FeedUrl).Respond("application/json", FeedJsonWithLauncherDownloads(downloads));
+		var mocker = CreateMocker(handler, new FakeTimeProvider());
+		using var sut = mocker.CreateInstance<FeedProvider>();
+		var events = new List<string>();
+		using var subscription = sut.LoadEvents.Subscribe(e => events.Add(Describe(e)));
+
+		// Act
+		var launchers = await sut.GetLauncherFeedItems(CancellationToken.None);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(launchers, Is.Empty);
+			Assert.That(events, Is.EqualTo(new[] { "started", $"failed: {nameof(InvalidDataException)}" }));
+		});
+	}
+
+	[Test]
+	public async Task GetLauncherFeedItems_LauncherWithoutDownloads_FailsLoadAndReturnsDefaultFeed()
+	{
+		// Arrange
+		using var handler = MockHttpClientFactory.StrictHandler();
+		handler.When(HttpMethod.Get, FeedUrl).Respond("application/json", """
+			{
+				"DefaultLanguage": "ru", "SkyrimDownloadInfo": { "S3Path": "skyrim/skyrim.7z" },
+				"SevenZipDownloadInfo": { "S3Path": "tools/7z.exe" },
+				"Modpacks": [],
+				"ModpackChangelogs": [],
+				"Launchers": [{ "Version": "1.2.3" }]
+			}
+			""");
+		var mocker = CreateMocker(handler, new FakeTimeProvider());
+		using var sut = mocker.CreateInstance<FeedProvider>();
+		var events = new List<string>();
+		using var subscription = sut.LoadEvents.Subscribe(e => events.Add(Describe(e)));
+
+		// Act
+		var launchers = await sut.GetLauncherFeedItems(CancellationToken.None);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(launchers, Is.Empty);
+			Assert.That(events, Is.EqualTo(new[] { "started", $"failed: {nameof(JsonException)}" }));
+		});
+	}
+
+	[Test]
+	public async Task GetLauncherFeedItems_ReloadHasInvalidLauncherDownloads_ReturnsLastLoadedResolvedReleases()
+	{
+		// Arrange
+		using var handler = MockHttpClientFactory.StrictHandler();
+		handler.Expect(HttpMethod.Get, FeedUrl).Respond("application/json", FeedJson);
+		handler.Expect(HttpMethod.Get, FeedUrl).Respond("application/json", FeedJsonWithLauncherDownloads("{}"));
+		var timeProvider = new FakeTimeProvider();
+		var mocker = CreateMocker(handler, timeProvider);
+		using var sut = mocker.CreateInstance<FeedProvider>();
+		var loaded = await sut.GetLauncherFeedItems(CancellationToken.None);
+
+		// Act
+		timeProvider.Advance(FeedProvider.FeedLifetime);
+		var afterFailure = await sut.GetLauncherFeedItems(CancellationToken.None);
+
+		// Assert
+		Assert.That(afterFailure, Is.SameAs(loaded));
 		handler.VerifyNoOutstandingExpectation();
 	}
 
@@ -493,13 +707,15 @@ public sealed class FeedProviderTests
 			FeedLoadEvent.Failed(var exception) => $"failed: {exception.GetType().Name}",
 		};
 
-	private static AutoMocker CreateMocker(MockHttpMessageHandler handler, TimeProvider timeProvider)
+	private static AutoMocker CreateMocker(MockHttpMessageHandler handler, TimeProvider timeProvider,
+		LauncherEdition edition = LauncherEdition.Standard)
 	{
 		var mocker = new AutoMocker(MockBehavior.Strict);
 		mocker.Use(timeProvider);
 		mocker.Use<ILogger<FeedProvider>>(NullLogger<FeedProvider>.Instance);
 		MockHttpClientFactory.Factory(mocker, AppConstants.S3HttpClient, handler);
 		OptionsStubs.Options(mocker, new FeedSettings { FeedPath = FeedPath });
+		OptionsStubs.Options(mocker, ProductTestSupport.CreateProduct(edition: edition));
 		DownloadServerFallbackStubs.SingleServer<FeedData>(mocker, new Uri("https://feed.test/"));
 		mocker.GetMock<IGlobalKeyValueStorage>().Setup(x => x.Get("ActivatedBetaCodes")).Returns((string?)null);
 		mocker.GetMock<IDiscordAccountService>().SetupGet(x => x.LinkedAccountChanged).Returns(Observable.Empty<Unit>());
@@ -513,7 +729,72 @@ public sealed class FeedProviderTests
 			"Modpacks": [],
 			"ModpackChangelogs": [],
 			"Launchers": [
-				{ "Version": "1.2.3", "DownloadInfo": { "S3Path": "launcher/1.2.3.7z" } }
+				{ "Version": "1.2.3", "Downloads": { "Standard": { "S3Path": "launcher/1.2.3.7z" } } }
+			]
+		}
+		""";
+
+	private const string EditionFeedJson = """
+		{
+			"DefaultLanguage": "ru", "SkyrimDownloadInfo": { "S3Path": "skyrim/skyrim.7z" },
+			"SevenZipDownloadInfo": { "S3Path": "tools/7z.exe" },
+			"Modpacks": [],
+			"ModpackChangelogs": [],
+			"Launchers": [
+				{
+					"Version": "2.0.0",
+					"Downloads": { "Community": { "S3Path": "launcher/2.0.0-community.exe" } },
+					"ChangelogPath": { "ru": "changelog/2.0.0.md" },
+					"SupportsNewModpackVersions": true
+				},
+				{
+					"Version": "1.5.0",
+					"Downloads": { "Standard": { "S3Path": "launcher/1.5.0-standard.exe" } },
+					"ChangelogPath": { "ru": "changelog/1.5.0.md" }
+				},
+				{
+					"Version": "1.4.0",
+					"Downloads": { "Community": { "S3Path": "launcher/1.4.0-community.exe" } },
+					"ChangelogPath": { "ru": "changelog/1.4.0.md" },
+					"SupportsNewModpackVersions": true
+				},
+				{
+					"Version": "1.3.0",
+					"Downloads": {
+						"Standard": { "S3Path": "launcher/1.3.0-standard.exe" },
+						"Community": { "S3Path": "launcher/1.3.0-community.exe" }
+					},
+					"ChangelogPath": { "ru": "changelog/1.3.0.md" }
+				},
+				{
+					"Version": "1.2.0",
+					"Downloads": { "Standard": { "S3Path": "launcher/1.2.0-standard.exe" } },
+					"ChangelogPath": { "ru": "changelog/1.2.0.md" }
+				}
+			]
+		}
+		""";
+
+	private const string CommunityOnlyFeedJson = """
+		{
+			"DefaultLanguage": "ru", "SkyrimDownloadInfo": { "S3Path": "skyrim/skyrim.7z" },
+			"SevenZipDownloadInfo": { "S3Path": "tools/7z.exe" },
+			"Modpacks": [],
+			"ModpackChangelogs": [],
+			"Launchers": [
+				{ "Version": "1.0.0", "Downloads": { "Community": { "S3Path": "launcher/1.0.0-community.exe" } } }
+			]
+		}
+		""";
+
+	private static string FeedJsonWithLauncherDownloads(string downloads) => $$"""
+		{
+			"DefaultLanguage": "ru", "SkyrimDownloadInfo": { "S3Path": "skyrim/skyrim.7z" },
+			"SevenZipDownloadInfo": { "S3Path": "tools/7z.exe" },
+			"Modpacks": [],
+			"ModpackChangelogs": [],
+			"Launchers": [
+				{ "Version": "1.2.3", "Downloads": {{downloads}} }
 			]
 		}
 		""";
@@ -525,7 +806,7 @@ public sealed class FeedProviderTests
 			"Modpacks": [],
 			"ModpackChangelogs": [],
 			"Launchers": [
-				{ "Version": "1.2.3", "DownloadInfo": { "S3Path": "launcher/1.2.3.7z" } }
+				{ "Version": "1.2.3", "Downloads": { "Standard": { "S3Path": "launcher/1.2.3.7z" } } }
 			],
 			"ModCategories": [{ "Id": "mods", "Title": {"ru": "Моды"} }],
 			"Mods": [{

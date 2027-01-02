@@ -79,6 +79,14 @@ public sealed class FeedV13ContractTests
 			}
 			Assert.That(JsonNode.DeepEquals(launcher["ModpackChangelogs"]![0]!["Path"], editor["ModpackChangelogs"]![0]!["Path"]), Is.True);
 			Assert.That(JsonNode.DeepEquals(launcher["Launchers"]![0]!["ChangelogPath"], editor["Launchers"]![0]!["ChangelogPath"]), Is.True);
+			foreach (var edition in new[] { nameof(LauncherEdition.Standard), nameof(LauncherEdition.Community) })
+			{
+				Assert.That(launcher["Launchers"]![0]!["Downloads"]![edition]!["S3Path"]!.GetValue<string>(),
+					Is.EqualTo(editor["Launchers"]![0]!["Downloads"]![edition]!["S3Path"]!.GetValue<string>()), $"Launcher download {edition}");
+				Assert.That(launcher["Launchers"]![0]!["Downloads"]![edition]!["Hash"]!.GetValue<string>(),
+					Is.EqualTo(editor["Launchers"]![0]!["Downloads"]![edition]!["Hash"]!.GetValue<string>()), $"Launcher download {edition}");
+			}
+
 			Assert.That(launcher["Prerequisites"]![0]!["DownloadInfo"]!["S3Path"]!.GetValue<string>(), Is.EqualTo("Prerequisites/dxwebsetup.exe"));
 			Assert.That(launcher["Prerequisites"]![0]!["Arguments"]!.GetValue<string>(), Is.EqualTo("/silent"));
 			foreach (var componentIndex in Enumerable.Range(0, feed.InstallComponents.Count))
@@ -89,6 +97,36 @@ public sealed class FeedV13ContractTests
 						editor["InstallComponents"]![componentIndex]![field]), Is.True, $"Component {componentIndex}, {field}");
 				}
 			}
+		});
+	}
+
+	[Test]
+	public void Serialize_LauncherDownloads_LauncherReadsSingleEditionAndSharedMetadata()
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		var release = feed.Launchers[0];
+		release.Downloads.Remove(nameof(LauncherEdition.Standard));
+		release.ChangelogPath = new Dictionary<string, string> { ["ru"] = "launcher.ru.md" };
+		release.SupportsNewModpackVersions = true;
+
+		// Act
+		var editorJson = FeedJson.Serialize(feed);
+		var runtimeFeed = JsonSerializer.Deserialize(editorJson, SourceGeneratedJsonContext.Default.FeedData)!;
+		var launcher = JsonNode.Parse(JsonSerializer.Serialize(runtimeFeed, SourceGeneratedJsonContext.Default.FeedData))!;
+		var editor = JsonNode.Parse(editorJson)!;
+
+		// Assert
+		var downloads = launcher["Launchers"]![0]!["Downloads"]!.AsObject();
+		Assert.Multiple(() =>
+		{
+			Assert.That(downloads.Select(x => x.Key), Is.EqualTo(new[] { nameof(LauncherEdition.Community) }));
+			Assert.That(downloads[nameof(LauncherEdition.Community)]!["S3Path"]!.GetValue<string>(),
+				Is.EqualTo(editor["Launchers"]![0]!["Downloads"]![nameof(LauncherEdition.Community)]!["S3Path"]!.GetValue<string>()));
+			Assert.That(downloads[nameof(LauncherEdition.Community)]!["Hash"]!.GetValue<string>(),
+				Is.EqualTo(editor["Launchers"]![0]!["Downloads"]![nameof(LauncherEdition.Community)]!["Hash"]!.GetValue<string>()));
+			Assert.That(JsonNode.DeepEquals(launcher["Launchers"]![0]!["ChangelogPath"], editor["Launchers"]![0]!["ChangelogPath"]), Is.True);
+			Assert.That(launcher["Launchers"]![0]!["SupportsNewModpackVersions"]!.GetValue<bool>(), Is.True);
 		});
 	}
 

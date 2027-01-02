@@ -1,0 +1,123 @@
+@inject IDialogService DialogService
+
+<MudStack Spacing="2">
+	<MudGrid Spacing="2">
+		<MudItem xs="12" sm="4">
+			<MudTextField @bind-Value="Launcher.Version" Label="Версия" Required="true" Validation="@FeedRules.Version"
+						  Variant="Variant.Outlined" Margin="Margin.Dense" />
+		</MudItem>
+		<MudItem xs="12" sm="8">
+			<LocalizedField @bind-Value="Launcher.ChangelogPath" Label="Путь к списку изменений" IsPath="true" Optional="true" />
+		</MudItem>
+		<MudItem xs="12">
+			<MudSwitch @bind-Value="Launcher.SupportsNewModpackVersions" Label="Нужен для новых версий сборки" Color="Color.Primary" />
+			<MudText Typo="Typo.caption">Старые лаунчеры сообщают, что для установки новых версий сборки нужно обновиться</MudText>
+		</MudItem>
+	</MudGrid>
+
+	<MudText Typo="Typo.subtitle2">Загрузки по изданиям</MudText>
+	<MudText Typo="Typo.caption" Class="mud-text-secondary">
+		Установочные файлы лаунчера. Нужно хотя бы одно издание — @(string.Join(" или ", FeedRules.LauncherEditions)).
+		Версия, список изменений и флаг новых сборок общие для всех изданий.
+	</MudText>
+
+	@if (Editions.Count == 0)
+	{
+		<MudAlert Severity="Severity.Warning" Dense="true">Не указано ни одного издания. Добавьте загрузку Standard или Community.</MudAlert>
+	}
+	else
+	{
+		<MudSelect T="string" @bind-Value="_selectedEdition" Label="Издание" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 340px">
+			@foreach (var edition in Editions)
+			{
+				<MudSelectItem Value="@edition">@EditionTitle(edition)</MudSelectItem>
+			}
+		</MudSelect>
+		@if (_selectedEdition is { } selectedEdition && SelectedDownload is { } download)
+		{
+			<DownloadInfoEditor @key="download" DownloadInfo="download" Label="@($"Лаунчер ({EditionTitle(selectedEdition)})")" />
+		}
+		else if (_selectedEdition is { } missingEdition)
+		{
+			<MudAlert Severity="Severity.Warning" Dense="true">Для издания @EditionTitle(missingEdition) загрузка не указана. Уберите издание или добавьте его снова.</MudAlert>
+		}
+	}
+
+	<MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
+		@foreach (var missingEdition in FeedRules.LauncherEditions.Where(edition => !Launcher.Downloads.ContainsKey(edition)))
+		{
+			<MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add"
+					   OnClick="@(() => AddAsync(missingEdition))">Добавить загрузку @missingEdition</MudButton>
+		}
+		@if (_selectedEdition is { } removalEdition && Launcher.Downloads.ContainsKey(removalEdition))
+		{
+			<MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete"
+					   OnClick="RemoveAsync">Убрать загрузку @EditionTitle(removalEdition)</MudButton>
+		}
+	</MudStack>
+</MudStack>
+
+@code {
+	private string? _selectedEdition;
+
+	[Parameter, EditorRequired]
+	public required LauncherModel Launcher { get; set; }
+
+	/// <summary>Re-renders the whole feed editor so the launcher list title reflects added or removed editions.</summary>
+	[CascadingParameter(Name = FeedChangedCascade.Name)]
+	public EventCallback FeedChanged { get; set; }
+
+	private IReadOnlyList<string> Editions => FeedRules.LauncherEditions
+		.Where(Launcher.Downloads.ContainsKey)
+		.Concat(Launcher.Downloads.Keys.Where(key => FeedRules.LauncherEditionKey(key) is not null))
+		.ToArray();
+
+	private DownloadInfoModel? SelectedDownload =>
+		_selectedEdition is { } edition && Launcher.Downloads.TryGetValue(edition, out var download) ? download : null;
+
+	protected override void OnParametersSet()
+	{
+		if (_selectedEdition is null || !Editions.Contains(_selectedEdition, StringComparer.Ordinal))
+		{
+			_selectedEdition = Editions.FirstOrDefault();
+		}
+	}
+
+	private static string EditionTitle(string edition) =>
+		edition.Length == 0
+			? "(неизвестное издание: пустой ключ)"
+			: FeedRules.LauncherEditionKey(edition) is null ? edition : $"{edition} (неизвестное издание)";
+
+	private async Task AddAsync(string edition)
+	{
+		if (Launcher.Downloads.TryAdd(edition, new DownloadInfoModel()))
+		{
+			_selectedEdition = edition;
+			await FeedChanged.InvokeAsync();
+		}
+	}
+
+	private async Task RemoveAsync()
+	{
+		if (_selectedEdition is not { } edition || !Launcher.Downloads.TryGetValue(edition, out var download))
+		{
+			return;
+		}
+
+		if (download is not null && (!string.IsNullOrWhiteSpace(download.S3Path) || download.Hash is not null))
+		{
+			var confirmed = await DialogService.ShowMessageBoxAsync(
+				"Удаление загрузки",
+				$"Убрать установочный файл для издания {EditionTitle(edition)}? Версия, список изменений и флаг новых сборок останутся.",
+				yesText: "Убрать", cancelText: "Отмена");
+			if (confirmed != true)
+			{
+				return;
+			}
+		}
+
+		Launcher.Downloads.Remove(edition);
+		_selectedEdition = Editions.FirstOrDefault();
+		await FeedChanged.InvokeAsync();
+	}
+}

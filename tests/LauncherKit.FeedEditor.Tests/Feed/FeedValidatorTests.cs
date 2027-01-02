@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using LauncherKit.FeedEditor.Feed;
 using LauncherKit.FeedEditor.Feed.Json;
 using LauncherKit.Infrastructure;
@@ -487,13 +488,127 @@ public sealed class FeedValidatorTests
 	{
 		// Arrange
 		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
-		feed.Launchers.Add(new LauncherModel { Version = "1.19", DownloadInfo = new DownloadInfoModel { S3Path = "l.exe" } });
+		feed.Launchers.Add(new LauncherModel
+		{
+			Version = "1.19",
+			Downloads = { [nameof(LauncherEdition.Standard)] = new DownloadInfoModel { S3Path = "l.exe" } },
+		});
 
 		// Act
 		var result = FeedValidator.Validate(feed);
 
 		// Assert
 		Assert.That(result, Is.EqualTo(new[] { new FeedValidationError("Лаунчеры", "Версия 1.19.0 указана больше одного раза.") }));
+	}
+
+	[Test]
+	public void Validate_LauncherDownloads_SingleOrBothEditions_AcceptsFeed()
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		var launcher = feed.Launchers[0];
+
+		// Act
+		var both = FeedValidator.Validate(feed);
+		launcher.Downloads.Remove(nameof(LauncherEdition.Community));
+		var standardOnly = FeedValidator.Validate(feed);
+		launcher.Downloads.Clear();
+		launcher.Downloads[nameof(LauncherEdition.Community)] = new DownloadInfoModel { S3Path = "Launchers/Launcher-Community.exe" };
+		var communityOnly = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(both, Is.Empty);
+			Assert.That(standardOnly, Is.Empty);
+			Assert.That(communityOnly, Is.Empty);
+		});
+	}
+
+	[Test]
+	public void Validate_LauncherDownloads_Empty_ReportsAtLeastOneEdition()
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		feed.Launchers[0].Downloads.Clear();
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.That(result, Has.Count.EqualTo(1));
+		Assert.Multiple(() =>
+		{
+			Assert.That(result[0].Location, Is.EqualTo("Лаунчер 1.19.1 › Загрузки"));
+			Assert.That(result[0].Message, Does.Contain(nameof(LauncherEdition.Standard)).And.Contain(nameof(LauncherEdition.Community)));
+		});
+	}
+
+	[Test]
+	public void Validate_LauncherDownloads_NullFromJson_ReportsMissingEditionOrDownload()
+	{
+		// Arrange
+		var nullMap = JsonNode.Parse(FeedFixtures.StoredFeedJson())!;
+		nullMap["Launchers"]![0]!["Downloads"] = null;
+		var nullMapFeed = FeedJson.Deserialize(nullMap.ToJsonString());
+		var nullEntry = JsonNode.Parse(FeedFixtures.StoredFeedJson())!;
+		nullEntry["Launchers"]![0]!["Downloads"] = new JsonObject { [nameof(LauncherEdition.Standard)] = null };
+		var nullEntryFeed = FeedJson.Deserialize(nullEntry.ToJsonString());
+
+		// Act
+		var nullMapErrors = FeedValidator.Validate(nullMapFeed);
+		var nullEntryErrors = FeedValidator.Validate(nullEntryFeed);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(nullMapErrors.Select(x => x.Location), Is.EqualTo(new[] { "Лаунчер 1.19.1 › Загрузки" }));
+			Assert.That(nullEntryErrors.Select(x => x.Location), Is.EqualTo(new[] { "Лаунчер 1.19.1 › Загрузки › Standard" }));
+			Assert.That(nullEntryErrors[0].Message, Is.EqualTo("Загрузка не указана."));
+		});
+	}
+
+	[Test]
+	public void Validate_LauncherDownloads_NoncanonicalKeys_ReportEachEdition()
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		feed.Launchers[0].Downloads["standard"] = new DownloadInfoModel { S3Path = "Launchers/standard.exe" };
+		feed.Launchers[0].Downloads["Console"] = new DownloadInfoModel { S3Path = "Launchers/console.exe" };
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.That(result.Select(x => x.Location), Is.EqualTo(new[]
+		{
+			"Лаунчер 1.19.1 › Загрузки › standard",
+			"Лаунчер 1.19.1 › Загрузки › Console",
+		}));
+		Assert.Multiple(() =>
+		{
+			Assert.That(result.Select(x => x.Message), Has.All.Contains(nameof(LauncherEdition.Standard)));
+			Assert.That(result.Select(x => x.Message), Has.All.Contains(nameof(LauncherEdition.Community)));
+		});
+	}
+
+	[Test]
+	public void Validate_LauncherDownloads_InvalidDownload_ReportsEditionLocation()
+	{
+		// Arrange
+		var feed = FeedJson.Deserialize(FeedFixtures.StoredFeedJson());
+		feed.Launchers[0].Downloads[nameof(LauncherEdition.Standard)].Hash = "ABC";
+		feed.Launchers[0].Downloads[nameof(LauncherEdition.Community)].S3Path = " ";
+
+		// Act
+		var result = FeedValidator.Validate(feed);
+
+		// Assert
+		Assert.That(result.Select(x => x.Location), Is.EqualTo(new[]
+		{
+			"Лаунчер 1.19.1 › Загрузки › Standard › Хеш",
+			"Лаунчер 1.19.1 › Загрузки › Community › Путь S3",
+		}));
 	}
 
 	[Test]

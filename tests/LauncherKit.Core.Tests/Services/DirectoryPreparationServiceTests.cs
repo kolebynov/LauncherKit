@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using R3;
 using LauncherKit.Core.Services;
 using LauncherKit.Core.Services.Abstractions;
+using LauncherKit.Core.Utils;
 using LauncherKit.Infrastructure;
 using LauncherKit.TestSupport;
 
@@ -466,9 +467,185 @@ public sealed class DirectoryPreparationServiceTests
 		});
 	}
 
-	private static AutoMocker CreateMocker()
+	[TestCase(LauncherEdition.Standard)]
+	[TestCase(LauncherEdition.Community)]
+	public void PrepareConfiguredDirectories_Skyrim_DoesNotCheckExecutableAndPreparesAllFolders(LauncherEdition edition)
+	{
+		// Arrange
+		var mocker = CreateMocker(edition);
+		var created = SetupFileSystem(mocker, new Dictionary<string, Exception>());
+		var checker = mocker.GetMock<ISkyrimInstallationChecker>();
+		var sut = mocker.CreateInstance<DirectoryPreparationService>();
+		var settings = new AppSettings { SkyrimDirectory = SkyrimDirectory, AppDataDirectory = AppDataDirectory };
+
+		// Act
+		var result = sut.PrepareConfiguredDirectories(settings);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(result is DirectoryPreparationResult.Success, Is.True);
+			Assert.That(settings.SkyrimDirectory, Is.EqualTo(SkyrimDirectory));
+			Assert.That(settings.AppDataDirectory, Is.EqualTo(AppDataDirectory));
+			Assert.That(sut.StartupFailures, Is.Empty);
+			Assert.That(created, Is.EqualTo(new[]
+			{
+				SkyrimDirectory, SkyrimLocalDataDirectory, AppDataDirectory, DownloadsDirectory, TempDirectory,
+			}));
+		});
+		checker.Verify(x => x.CheckSkyrimInstallation(It.IsAny<string?>()), Times.Never);
+	}
+
+	[TestCase(LauncherEdition.Standard, true)]
+	[TestCase(LauncherEdition.Standard, false)]
+	[TestCase(LauncherEdition.Community, true)]
+	[TestCase(LauncherEdition.Community, false)]
+	public void PrepareConfiguredDirectories_SavedInvalidSkyrim_KeepsPathAndPreparesAllFolders(
+		LauncherEdition edition, bool missing)
+	{
+		// Arrange
+		var detectedVersion = new Version(1, 6, 1170, 0);
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var mocker = CreateMocker(edition);
+		var created = SetupFileSystem(mocker, new Dictionary<string, Exception>());
+		SkyrimInstallationCheckResult checkResult = missing
+			? new SkyrimInstallationCheckResult.Missing(requiredVersion)
+			: new SkyrimInstallationCheckResult.VersionMismatch(detectedVersion, requiredVersion);
+		var checker = mocker.GetMock<ISkyrimInstallationChecker>();
+		checker.Setup(x => x.CheckSkyrimInstallation(SkyrimDirectory)).Returns(checkResult);
+		var sut = mocker.CreateInstance<DirectoryPreparationService>();
+		var settings = new AppSettings { SkyrimDirectory = SkyrimDirectory, AppDataDirectory = AppDataDirectory };
+
+		// Act
+		var result = sut.PrepareConfiguredDirectories(settings);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(result is DirectoryPreparationResult.Success, Is.True);
+			Assert.That(settings.SkyrimDirectory, Is.EqualTo(SkyrimDirectory));
+			Assert.That(settings.AppDataDirectory, Is.EqualTo(AppDataDirectory));
+			Assert.That(sut.StartupFailures, Is.Empty);
+			Assert.That(created, Is.EqualTo(new[]
+			{
+				SkyrimDirectory, SkyrimLocalDataDirectory, AppDataDirectory, DownloadsDirectory, TempDirectory,
+			}));
+		});
+		checker.Verify(x => x.CheckSkyrimInstallation(It.IsAny<string?>()), Times.Never);
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	public void PrepareChosenDirectories_CommunityInvalidSkyrim_FailsBeforeCreatingFolders(bool missing)
+	{
+		// Arrange
+		var detectedVersion = new Version(1, 6, 1170, 0);
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var mocker = CreateMocker(LauncherEdition.Community);
+		var created = SetupFileSystem(mocker, new Dictionary<string, Exception>());
+		var checker = mocker.GetMock<ISkyrimInstallationChecker>();
+		if (missing)
+		{
+			checker.Setup(x => x.CheckSkyrimInstallation(SkyrimDirectory))
+				.Returns(new SkyrimInstallationCheckResult.Missing(requiredVersion));
+		}
+		else
+		{
+			checker.Setup(x => x.CheckSkyrimInstallation(SkyrimDirectory))
+				.Returns(new SkyrimInstallationCheckResult.VersionMismatch(detectedVersion, requiredVersion));
+		}
+
+		var sut = mocker.CreateInstance<DirectoryPreparationService>();
+		var rejected = new List<IReadOnlyList<DirectoryFailure>>();
+		using var subscription = sut.ChosenDirectoriesRejected.Subscribe(rejected.Add);
+
+		// Act
+		var result = sut.PrepareChosenDirectories(SkyrimDirectory, AppDataDirectory);
+
+		// Assert
+		DirectoryFailureReason expectedReason = missing
+			? new DirectoryFailureReason.SkyrimMissing(requiredVersion)
+			: new DirectoryFailureReason.SkyrimVersionMismatch(detectedVersion, requiredVersion);
+		var failures = new[] { new DirectoryFailure(DirectorySetting.SkyrimDirectory, SkyrimDirectory, expectedReason) };
+		Assert.Multiple(() =>
+		{
+			Assert.That(FailuresOf(result), Is.EqualTo(failures));
+			Assert.That(rejected, Has.Count.EqualTo(1));
+			Assert.That(rejected[0], Is.EqualTo(failures));
+			Assert.That(created, Is.EqualTo(new[] { AppDataDirectory, DownloadsDirectory, TempDirectory }));
+		});
+	}
+
+	[Test]
+	public void PrepareChosenDirectories_StandardVersionMismatch_FailsBeforeCreatingSkyrimFolders()
+	{
+		// Arrange
+		var detectedVersion = new Version(1, 6, 1170, 0);
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var mocker = CreateMocker();
+		var created = SetupFileSystem(mocker, new Dictionary<string, Exception>());
+		var checker = mocker.GetMock<ISkyrimInstallationChecker>();
+		checker.Setup(x => x.CheckSkyrimInstallation(SkyrimDirectory))
+			.Returns(new SkyrimInstallationCheckResult.VersionMismatch(detectedVersion, requiredVersion));
+		var sut = mocker.CreateInstance<DirectoryPreparationService>();
+		var rejected = new List<IReadOnlyList<DirectoryFailure>>();
+		using var subscription = sut.ChosenDirectoriesRejected.Subscribe(rejected.Add);
+
+		// Act
+		var result = sut.PrepareChosenDirectories(SkyrimDirectory, AppDataDirectory);
+
+		// Assert
+		var failures = new[]
+		{
+			new DirectoryFailure(DirectorySetting.SkyrimDirectory, SkyrimDirectory,
+				new DirectoryFailureReason.SkyrimVersionMismatch(detectedVersion, requiredVersion)),
+		};
+		Assert.Multiple(() =>
+		{
+			Assert.That(FailuresOf(result), Is.EqualTo(failures));
+			Assert.That(rejected, Has.Count.EqualTo(1));
+			Assert.That(rejected[0], Is.EqualTo(failures));
+			Assert.That(created, Is.EqualTo(new[] { AppDataDirectory, DownloadsDirectory, TempDirectory }));
+		});
+	}
+
+	[Test]
+	public void PrepareChosenDirectories_StandardMissingSkyrim_PreparesInstallTarget()
+	{
+		// Arrange
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var mocker = CreateMocker();
+		var created = SetupFileSystem(mocker, new Dictionary<string, Exception>());
+		var checker = mocker.GetMock<ISkyrimInstallationChecker>();
+		checker.Setup(x => x.CheckSkyrimInstallation(SkyrimDirectory))
+			.Returns(new SkyrimInstallationCheckResult.Missing(requiredVersion));
+		var sut = mocker.CreateInstance<DirectoryPreparationService>();
+		var rejected = new List<IReadOnlyList<DirectoryFailure>>();
+		using var subscription = sut.ChosenDirectoriesRejected.Subscribe(rejected.Add);
+
+		// Act
+		var result = sut.PrepareChosenDirectories(SkyrimDirectory, null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(result is DirectoryPreparationResult.Success, Is.True);
+			Assert.That(rejected, Is.Empty);
+			Assert.That(created, Is.EqualTo(new[] { SkyrimDirectory, SkyrimLocalDataDirectory }));
+		});
+	}
+
+	private static AutoMocker CreateMocker(LauncherEdition edition = LauncherEdition.Standard)
 	{
 		var mocker = ProductTestSupport.CreateMocker();
+		if (edition != LauncherEdition.Standard)
+		{
+			OptionsStubs.Options(mocker, ProductTestSupport.CreateProduct(edition: edition));
+		}
+
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.Setup(x => x.CheckSkyrimInstallation(It.IsAny<string?>()))
+			.Returns(SkyrimInstallationCheckResult.Installed.Instance);
 		mocker.Use<ILogger<DirectoryPreparationService>>(NullLogger<DirectoryPreparationService>.Instance);
 		return mocker;
 	}

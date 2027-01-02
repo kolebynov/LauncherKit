@@ -6,6 +6,7 @@ using LauncherKit.Core.AppTasks.MicroTasks;
 using LauncherKit.Core.AppTasks.ModpackComponents;
 using LauncherKit.Core.Backups;
 using LauncherKit.Core.Choices;
+using LauncherKit.Core.Exceptions;
 using LauncherKit.Core.Feed;
 using LauncherKit.Core.Feed.Install;
 using LauncherKit.Core.Feed.Mods;
@@ -13,6 +14,7 @@ using LauncherKit.Core.Feed.Modpacks;
 using LauncherKit.Core.FileStorage;
 using LauncherKit.Core.Models;
 using LauncherKit.Core.Services.Abstractions;
+using LauncherKit.Core.Utils;
 using LauncherKit.Infrastructure;
 using LauncherKit.TestSupport;
 
@@ -137,6 +139,7 @@ public sealed class AppTaskProviderTests
 		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
 		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
 		SetupInstallPatchDependencies(mocker);
+		SetupSkyrimInstalled(mocker);
 		IReadOnlyList<InstallStep> steps = hasSteps
 			? [new InstallStep { Actions = [new InstallAction.RemoveFileSystemItem(["old.esp"])] }]
 			: [];
@@ -194,6 +197,7 @@ public sealed class AppTaskProviderTests
 		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
 		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
 		SetupInstallPatchDependencies(mocker);
+		SetupSkyrimInstalled(mocker);
 		var firstPatch = new ModpackPatchFeedItem
 		{
 			Version = NuGetVersion.Parse("3.0.1"),
@@ -979,6 +983,7 @@ public sealed class AppTaskProviderTests
 		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
 		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
 		SetupComponentFeed(mocker);
+		SetupSkyrimInstalled(mocker);
 		var feed = mocker.GetMock<IFeedProvider>();
 		feed.Setup(x => x.GetInstallComponents(CancellationToken.None)).ReturnsAsync([]);
 		feed.Setup(x => x.GetSkyrimDownloadInfo(CancellationToken.None))
@@ -1174,6 +1179,502 @@ public sealed class AppTaskProviderTests
 		});
 	}
 
+	[Test]
+	public async Task CreateInstallModpackTask_Community_OmitsInstallSkyrimTaskFromModpackAndPatchDependencies()
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		UseEdition(mocker, LauncherEdition.Community);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		SetupComponentFeed(mocker);
+		SetupSevenZipPrerequisite(mocker);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var modpack = CreateModpackFeedItem("3.2.0");
+		var patch = new ModpackPatchFeedItem
+		{
+			Version = NuGetVersion.Parse("3.2.1"),
+			DownloadInfo = new DownloadInfo { S3Path = "patch.7z" },
+		};
+
+		// Act
+		var task = await sut.CreateInstallModpackTask(modpack, [patch], CancellationToken.None);
+
+		// Assert
+		var tasks = Flatten(task).ToArray();
+		Assert.Multiple(() =>
+		{
+			Assert.That(tasks.Any(x => x.Id == "InstallSkyrim"), Is.False);
+			Assert.That(tasks.Any(x => x.Id == $"{AppTaskProvider.InstallModpackPatchTaskIdPrefix}3.2.1"), Is.True);
+			Assert.That(task.Dependencies.Single(x => x.Id == AppTaskProvider.InstallModpackTaskId).Dependencies
+				.Any(x => x.Id == "InstallSkyrim"), Is.False);
+		});
+		mocker.GetMock<IFeedProvider>().Verify(x => x.GetSkyrimDownloadInfo(It.IsAny<CancellationToken>()), Times.Never);
+	}
+
+	[Test]
+	public async Task CreateInstallPatchTask_Community_OmitsInstallSkyrimDependencyAndMetadata()
+	{
+		// Arrange
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		UseEdition(mocker, LauncherEdition.Community);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		var sevenZip = SetupSevenZipPrerequisite(mocker);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var patch = new ModpackPatchFeedItem
+		{
+			Version = NuGetVersion.Parse("3.2.1"),
+			DownloadInfo = new DownloadInfo { S3Path = "patch.7z" },
+		};
+
+		// Act
+		var task = await sut.CreateInstallPatchTask(patch, false, CancellationToken.None);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(task.Dependencies, Has.Count.EqualTo(1));
+			Assert.That(task.Dependencies[0], Is.SameAs(sevenZip));
+			Assert.That(task.Dependencies.Any(x => x.Id == "InstallSkyrim"), Is.False);
+		});
+		mocker.GetMock<IFeedProvider>().Verify(x => x.GetSkyrimDownloadInfo(It.IsAny<CancellationToken>()), Times.Never);
+	}
+
+	[Test]
+	public async Task CreateInstallPatchTask_StandardMissingSkyrim_IncludesInstallSkyrimTaskThatDownloadsAndExtracts()
+	{
+		// Arrange
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		var sevenZip = SetupSevenZipPrerequisite(mocker);
+		var skyrimDownload = new DownloadInfo { S3Path = "skyrim.7z" };
+		mocker.GetMock<IFeedProvider>()
+			.Setup(x => x.GetSkyrimDownloadInfo(CancellationToken.None))
+			.ReturnsAsync(skyrimDownload);
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.Setup(x => x.CheckSkyrimInstallation(@"C:\Skyrim"))
+			.Returns(new SkyrimInstallationCheckResult.Missing(requiredVersion));
+		var factory = mocker.GetMock<IMicroTasksFactory>();
+		MicroTaskDescription? installSkyrim = MicroTaskDescription.InstallSkyrim.Instance;
+		factory.Setup(x => x.CreateDownloadFileMicroTask(It.Is<DownloadFileSource>(source =>
+				ReferenceEquals(source.Value, skyrimDownload))))
+			.Returns(Marker("download skyrim"));
+		factory.Setup(x => x.CreateExtractSevenZipMicroTask("skyrim.7z", SkyrimRelativePath.Root,
+				installSkyrim))
+			.Returns(Marker("extract skyrim"));
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var patch = new ModpackPatchFeedItem
+		{
+			Version = NuGetVersion.Parse("3.2.1"),
+			DownloadInfo = new DownloadInfo { S3Path = "patch.7z" },
+		};
+
+		// Act
+		var task = await sut.CreateInstallPatchTask(patch, false, CancellationToken.None);
+		var skyrimTask = task.Dependencies.Single(x => x.Id == "InstallSkyrim");
+		var microTasks = skyrimTask.MicroTasksProvider(CreateMicroTasksProviderContext(mocker)).ToArray();
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(task.Dependencies.Select(x => x.Id), Is.EqualTo(new[] { "InstallSkyrim", "InstallSevenZip" }));
+			Assert.That(task.Dependencies[1], Is.SameAs(sevenZip));
+			Assert.That(microTasks.Select(x => x.Description.Value), Is.EqualTo(new object[]
+			{
+				new MicroTaskDescription.Custom("download skyrim"),
+				new MicroTaskDescription.Custom("extract skyrim"),
+			}));
+		});
+	}
+
+	[Test]
+	public async Task InstallSkyrimTask_StandardIncompatibleSkyrimAtRun_FailsWithoutOverwriting()
+	{
+		// Arrange
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var detectedVersion = new Version(1, 6, 1170, 0);
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		SetupSevenZipPrerequisite(mocker);
+		SetupSkyrimDownloadInfo(mocker);
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.Setup(x => x.CheckSkyrimInstallation(@"C:\Skyrim"))
+			.Returns(new SkyrimInstallationCheckResult.VersionMismatch(detectedVersion, requiredVersion));
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var task = await sut.CreateInstallPatchTask(new ModpackPatchFeedItem
+		{
+			Version = NuGetVersion.Parse("3.2.1"),
+			DownloadInfo = new DownloadInfo { S3Path = "patch.7z" },
+		}, false, CancellationToken.None);
+		var skyrimTask = task.Dependencies.Single(x => x.Id == "InstallSkyrim");
+
+		// Act
+		var exception = Assert.Throws<SkyrimVersionMismatchException>(() =>
+			skyrimTask.MicroTasksProvider(CreateMicroTasksProviderContext(mocker)));
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(exception!.DetectedVersion, Is.EqualTo(detectedVersion));
+			Assert.That(exception.RequiredVersion, Is.EqualTo(requiredVersion));
+		});
+		mocker.GetMock<IMicroTasksFactory>().VerifyNoOtherCalls();
+	}
+
+	[Test]
+	public async Task InstallSkyrimTask_StandardIncompatibleSkyrimAppearsDuringDownload_DoesNotExtract()
+	{
+		// Arrange
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var detectedVersion = new Version(1, 6, 1170, 0);
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		SetupSevenZipPrerequisite(mocker);
+		var skyrimDownload = new DownloadInfo { S3Path = "skyrim.7z" };
+		mocker.GetMock<IFeedProvider>()
+			.Setup(x => x.GetSkyrimDownloadInfo(CancellationToken.None))
+			.ReturnsAsync(skyrimDownload);
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.SetupSequence(x => x.CheckSkyrimInstallation(@"C:\Skyrim"))
+			.Returns(new SkyrimInstallationCheckResult.Missing(requiredVersion))
+			.Returns(new SkyrimInstallationCheckResult.VersionMismatch(detectedVersion, requiredVersion));
+		var factory = mocker.GetMock<IMicroTasksFactory>();
+		factory.Setup(x => x.CreateDownloadFileMicroTask(It.Is<DownloadFileSource>(source =>
+				ReferenceEquals(source.Value, skyrimDownload))))
+			.Returns(Marker("download skyrim"));
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var task = await sut.CreateInstallPatchTask(new ModpackPatchFeedItem
+		{
+			Version = NuGetVersion.Parse("3.2.1"),
+			DownloadInfo = new DownloadInfo { S3Path = "patch.7z" },
+		}, false, CancellationToken.None);
+		var skyrimTask = task.Dependencies.Single(x => x.Id == "InstallSkyrim");
+
+		// Act
+		using var enumerator = skyrimTask.MicroTasksProvider(CreateMicroTasksProviderContext(mocker)).GetEnumerator();
+		Assert.That(enumerator.MoveNext(), Is.True);
+		var firstMicroTask = enumerator.Current;
+		var exception = Assert.Throws<SkyrimVersionMismatchException>(() => enumerator.MoveNext());
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(firstMicroTask.Description.Value,
+				Is.EqualTo(new MicroTaskDescription.Custom("download skyrim")));
+			Assert.That(exception!.DetectedVersion, Is.EqualTo(detectedVersion));
+			Assert.That(exception.RequiredVersion, Is.EqualTo(requiredVersion));
+		});
+		factory.Verify(x => x.CreateExtractSevenZipMicroTask(It.IsAny<string>(), It.IsAny<SkyrimRelativePath>(),
+			It.IsAny<MicroTaskDescription>()), Times.Never);
+	}
+
+	[Test]
+	public async Task InstallSkyrimTask_StandardIncompatibleSkyrimBeforeRetry_DoesNotOverwrite()
+	{
+		// Arrange
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var detectedVersion = new Version(1, 6, 1170, 0);
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		SetupSevenZipPrerequisite(mocker);
+		var skyrimDownload = new DownloadInfo { S3Path = "skyrim.7z" };
+		mocker.GetMock<IFeedProvider>()
+			.Setup(x => x.GetSkyrimDownloadInfo(CancellationToken.None))
+			.ReturnsAsync(skyrimDownload);
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.SetupSequence(x => x.CheckSkyrimInstallation(@"C:\Skyrim"))
+			.Returns(new SkyrimInstallationCheckResult.Missing(requiredVersion))
+			.Returns(new SkyrimInstallationCheckResult.Missing(requiredVersion))
+			.Returns(new SkyrimInstallationCheckResult.VersionMismatch(detectedVersion, requiredVersion));
+		var factory = mocker.GetMock<IMicroTasksFactory>();
+		MicroTaskDescription? installSkyrim = MicroTaskDescription.InstallSkyrim.Instance;
+		factory.Setup(x => x.CreateDownloadFileMicroTask(It.Is<DownloadFileSource>(source =>
+				ReferenceEquals(source.Value, skyrimDownload))))
+			.Returns(Marker("download skyrim"));
+		factory.Setup(x => x.CreateExtractSevenZipMicroTask("skyrim.7z", SkyrimRelativePath.Root,
+				installSkyrim))
+			.Returns(Marker("extract skyrim"));
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var task = await sut.CreateInstallPatchTask(new ModpackPatchFeedItem
+		{
+			Version = NuGetVersion.Parse("3.2.1"),
+			DownloadInfo = new DownloadInfo { S3Path = "patch.7z" },
+		}, false, CancellationToken.None);
+		var skyrimTask = task.Dependencies.Single(x => x.Id == "InstallSkyrim");
+		var context = CreateMicroTasksProviderContext(mocker);
+
+		// Act
+		var firstAttempt = skyrimTask.MicroTasksProvider(context).ToArray();
+		var retryException = Assert.Throws<SkyrimVersionMismatchException>(() =>
+			skyrimTask.MicroTasksProvider(context));
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(firstAttempt.Select(x => x.Description.Value), Is.EqualTo(new object[]
+			{
+				new MicroTaskDescription.Custom("download skyrim"),
+				new MicroTaskDescription.Custom("extract skyrim"),
+			}));
+			Assert.That(retryException!.DetectedVersion, Is.EqualTo(detectedVersion));
+			Assert.That(retryException.RequiredVersion, Is.EqualTo(requiredVersion));
+		});
+		factory.Verify(x => x.CreateDownloadFileMicroTask(It.Is<DownloadFileSource>(source =>
+			ReferenceEquals(source.Value, skyrimDownload))), Times.Once);
+		factory.Verify(x => x.CreateExtractSevenZipMicroTask("skyrim.7z", SkyrimRelativePath.Root,
+			installSkyrim), Times.Once);
+	}
+
+	[TestCase(LauncherEdition.Standard, true)]
+	[TestCase(LauncherEdition.Standard, false)]
+	[TestCase(LauncherEdition.Community, true)]
+	[TestCase(LauncherEdition.Community, false)]
+	public async Task CreateInstallModpackTask_InvalidSkyrim_FailsBeforeModpackMicroTasks(LauncherEdition edition, bool missing)
+	{
+		// Arrange
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var detectedVersion = new Version(1, 6, 1170, 0);
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		UseEdition(mocker, edition);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		SetupComponentFeed(mocker);
+		SetupSevenZipPrerequisite(mocker);
+		SetupSkyrimDownloadInfo(mocker);
+		SetupSkyrimCheck(mocker, missing, requiredVersion, detectedVersion);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var task = await sut.CreateInstallModpackTask(CreateModpackFeedItem("3.2.0"), [], CancellationToken.None);
+		var context = CreateMicroTasksProviderContext(mocker);
+
+		// Act + Assert
+		AssertSkyrimCheckException(() => task.MicroTasksProvider(context), missing, requiredVersion, detectedVersion);
+		mocker.GetMock<IMicroTasksFactory>().VerifyNoOtherCalls();
+	}
+
+	[TestCase(LauncherEdition.Standard, true)]
+	[TestCase(LauncherEdition.Standard, false)]
+	[TestCase(LauncherEdition.Community, true)]
+	[TestCase(LauncherEdition.Community, false)]
+	public async Task CreateInstallPatchTask_InvalidSkyrim_FailsBeforePatchMicroTasks(LauncherEdition edition, bool missing)
+	{
+		// Arrange
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var detectedVersion = new Version(1, 6, 1170, 0);
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		UseEdition(mocker, edition);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		SetupSevenZipPrerequisite(mocker);
+		SetupSkyrimDownloadInfo(mocker);
+		SetupSkyrimCheck(mocker, missing, requiredVersion, detectedVersion);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var patch = new ModpackPatchFeedItem
+		{
+			Version = NuGetVersion.Parse("3.2.1"),
+			DownloadInfo = new DownloadInfo { S3Path = "patch.7z" },
+		};
+		var task = await sut.CreateInstallPatchTask(patch, false, CancellationToken.None);
+		var context = CreateMicroTasksProviderContext(mocker);
+
+		// Act + Assert
+		AssertSkyrimCheckException(() => task.MicroTasksProvider(context), missing, requiredVersion, detectedVersion);
+		mocker.GetMock<IMicroTasksFactory>().VerifyNoOtherCalls();
+	}
+
+	[TestCase(LauncherEdition.Standard, true)]
+	[TestCase(LauncherEdition.Standard, false)]
+	[TestCase(LauncherEdition.Community, true)]
+	[TestCase(LauncherEdition.Community, false)]
+	public async Task CreateInstallModpackTask_InvalidSkyrim_FailsBeforeComponentMicroTasks(LauncherEdition edition, bool missing)
+	{
+		// Arrange
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var detectedVersion = new Version(1, 6, 1170, 0);
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		UseEdition(mocker, edition);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		var innerTaskExecuted = false;
+		var voicesMod = CreateEnglishVoicesMod(CreateEnglishVoicesItem("1.0.0", "[3.0.0, )"));
+		var feed = mocker.GetMock<IFeedProvider>();
+		feed.Setup(x => x.GetInstallComponents(CancellationToken.None)).ReturnsAsync(
+		[
+			new InstallComponent
+			{
+				Id = "EnglishVoices", Kind = InstallComponentKind.Mod, ModName = "Voices",
+				Title = new LocalizedText { ["ru"] = "Английская озвучка" },
+				Description = new LocalizedText { ["ru"] = "Установить английскую озвучку?" },
+				SupportedModpackVersion = VersionRange.Parse("[3.0.0, )"), Order = 0,
+			},
+		]);
+		feed.Setup(x => x.GetModFeedDatas(CancellationToken.None)).ReturnsAsync([voicesMod]);
+		feed.Setup(x => x.GetPrerequisites(CancellationToken.None)).ReturnsAsync([]);
+		SetupSkyrimDownloadInfo(mocker);
+		mocker.GetMock<IInstallAppTaskProvider>()
+			.Setup(x => x.CreateModInstallAppTask(voicesMod, voicesMod.Items[0].Version, CancellationToken.None))
+			.ReturnsAsync(new AppTask("Install_Voices", new AppTaskDescription.Custom("Voices"), _ =>
+			{
+				innerTaskExecuted = true;
+				return [];
+			}, [], null));
+		SetupSevenZipPrerequisite(mocker);
+		SetupSkyrimCheck(mocker, missing, requiredVersion, detectedVersion);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var task = await sut.CreateInstallModpackTask(CreateModpackFeedItem("3.2.0"), [], CancellationToken.None);
+		var componentTask = Flatten(task)
+			.Single(x => x.Id == $"{AppTaskProvider.InstallModpackComponentTaskIdPrefix}EnglishVoices");
+		var context = CreateMicroTasksProviderContext(mocker);
+
+		// Act + Assert
+		AssertSkyrimCheckException(() => componentTask.MicroTasksProvider(context), missing, requiredVersion, detectedVersion);
+		Assert.That(innerTaskExecuted, Is.False);
+	}
+
+	[TestCase(LauncherEdition.Standard, true, "Skyrim", "skse64_loader.exe")]
+	[TestCase(LauncherEdition.Standard, false, "Mod Organizer", null)]
+	[TestCase(LauncherEdition.Standard, false, "BethINI", "BethINI Standalone/BethINI.exe")]
+	[TestCase(LauncherEdition.Community, true, "Skyrim", "skse64_loader.exe")]
+	[TestCase(LauncherEdition.Community, false, "Mod Organizer", null)]
+	[TestCase(LauncherEdition.Community, false, "BethINI", "BethINI Standalone/BethINI.exe")]
+	public async Task RunGame_InvalidSkyrim_FailsBeforeLaunching(LauncherEdition edition, bool missing, string name,
+		string? programPath)
+	{
+		// Arrange
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var detectedVersion = new Version(1, 6, 1170, 0);
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		UseEdition(mocker, edition);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		SetupSkyrimCheck(mocker, missing, requiredVersion, detectedVersion);
+		mocker.GetMock<IFeedProvider>().Setup(x => x.GetModpackFeedItems(CancellationToken.None)).ReturnsAsync([]);
+		mocker.Use<IEnumerable<IGameEnvironmentProvider>>([]);
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var launch = new GameLaunch(name, programPath is null ? null : new SkyrimRelativePath(programPath));
+		var task = await sut.CreateRunGameTask(launch, CancellationToken.None);
+		var context = CreateMicroTasksProviderContext(mocker);
+
+		// Act + Assert
+		Assert.That(task.Dependencies, Is.Empty);
+		AssertSkyrimCheckException(() => task.MicroTasksProvider(context), missing, requiredVersion, detectedVersion);
+		Assert.Multiple(() =>
+		{
+			mocker.GetMock<IModOrganizerService>().Verify(
+				x => x.StartModOrganizer(It.IsAny<SkyrimRelativePath?>(), It.IsAny<string?>(),
+					It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+				Times.Never);
+			mocker.GetMock<IGameTimeTracker>().Verify(x => x.Track(It.IsAny<Task>()), Times.Never);
+			mocker.GetMock<IFeedProvider>().Verify(
+				x => x.GetSkyrimDownloadInfo(It.IsAny<CancellationToken>()), Times.Never);
+		});
+	}
+
+	[TestCase(LauncherEdition.Standard)]
+	[TestCase(LauncherEdition.Community)]
+	public async Task RunGame_SkyrimFixedBetweenAttempts_RetryRunsTheLaunch(LauncherEdition edition)
+	{
+		// Arrange
+		var requiredVersion = new Version(1, 5, 97, 0);
+		var mocker = LauncherKit.TestSupport.ProductTestSupport.CreateMocker(MockBehavior.Strict);
+		UseEdition(mocker, edition);
+		OptionsStubs.Snapshot(mocker, new AppSettings { SkyrimDirectory = @"C:\Skyrim" });
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.SetupSequence(x => x.CheckSkyrimInstallation(@"C:\Skyrim"))
+			.Returns(new SkyrimInstallationCheckResult.Missing(requiredVersion))
+			.Returns(SkyrimInstallationCheckResult.Installed.Instance);
+		mocker.GetMock<IFeedProvider>().Setup(x => x.GetModpackFeedItems(CancellationToken.None)).ReturnsAsync([]);
+		mocker.Use<IEnumerable<IGameEnvironmentProvider>>([]);
+		var launchCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		mocker.GetMock<IModOrganizerService>()
+			.Setup(x => x.StartModOrganizer(null, null, It.IsAny<IReadOnlyDictionary<string, string>?>(), false,
+				CancellationToken.None))
+			.Returns(launchCompletion.Task);
+		var factory = mocker.GetMock<IMicroTasksFactory>();
+		factory.Setup(x => x.CreateDelegateMicroTask(
+				It.IsAny<Func<R3.ISubject<MicroTaskStep>, CancellationToken, ValueTask>>(), It.IsAny<MicroTaskDescription>()))
+			.Returns<Func<R3.ISubject<MicroTaskStep>, CancellationToken, ValueTask>, MicroTaskDescription>(
+				(func, description) => new DelegateMicroTask(description, func));
+		var sut = mocker.CreateInstance<AppTaskProvider>();
+		var task = await sut.CreateRunGameTask(new GameLaunch("Mod Organizer", null), CancellationToken.None);
+		var context = CreateMicroTasksProviderContext(mocker);
+		Assert.Throws<SkyrimNotInstalledException>(() => task.MicroTasksProvider(context));
+
+		// Act
+		var microTasks = task.MicroTasksProvider(context).ToArray();
+		using var subject = new R3.Subject<MicroTaskStep>();
+		var execution = microTasks.Single().Execute(subject, CancellationToken.None).AsTask();
+		launchCompletion.SetResult();
+		await TaskAssert.WithinTimeout(execution);
+
+		// Assert
+		mocker.GetMock<IModOrganizerService>().Verify(
+			x => x.StartModOrganizer(null, null, It.IsAny<IReadOnlyDictionary<string, string>?>(), false,
+				CancellationToken.None), Times.Once);
+	}
+
+	private static ModpackFeedItem CreateModpackFeedItem(string version) => new()
+	{
+		InitialVersion = NuGetVersion.Parse(version),
+		Version = NuGetVersion.Parse(version),
+		DownloadInfo = new DownloadInfo { S3Path = "modpack.7z" },
+	};
+
+	private static void UseEdition(AutoMocker mocker, LauncherEdition edition) =>
+		OptionsStubs.Options(mocker, ProductTestSupport.CreateProduct(edition: edition));
+
+	private static void SetupSkyrimInstalled(AutoMocker mocker) =>
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.Setup(x => x.CheckSkyrimInstallation(@"C:\Skyrim"))
+			.Returns(SkyrimInstallationCheckResult.Installed.Instance);
+
+	private static void SetupSkyrimDownloadInfo(AutoMocker mocker) =>
+		mocker.GetMock<IFeedProvider>()
+			.Setup(x => x.GetSkyrimDownloadInfo(CancellationToken.None))
+			.ReturnsAsync(new DownloadInfo { S3Path = "skyrim.7z" });
+
+	private static AppTask SetupSevenZipPrerequisite(AutoMocker mocker)
+	{
+		var sevenZip = new AppTask("InstallSevenZip", new AppTaskDescription.Custom("7-Zip"), _ => [], [], null);
+		var prerequisites = mocker.GetMock<IPrerequisitesAppTaskProvider>();
+		prerequisites.SetupGet(x => x.InstallVcRedistTasks).Returns([]);
+		prerequisites.Setup(x => x.CreateInstallSevenZipTask(CancellationToken.None)).ReturnsAsync(sevenZip);
+		return sevenZip;
+	}
+
+	private static void SetupSkyrimCheck(AutoMocker mocker, bool missing, Version requiredVersion,
+		Version detectedVersion)
+	{
+		var checker = mocker.GetMock<ISkyrimInstallationChecker>();
+		if (missing)
+		{
+			checker.Setup(x => x.CheckSkyrimInstallation(@"C:\Skyrim"))
+				.Returns(new SkyrimInstallationCheckResult.Missing(requiredVersion));
+		}
+		else
+		{
+			checker.Setup(x => x.CheckSkyrimInstallation(@"C:\Skyrim"))
+				.Returns(new SkyrimInstallationCheckResult.VersionMismatch(detectedVersion, requiredVersion));
+		}
+	}
+
+	private static void AssertSkyrimCheckException(Func<IEnumerable<IAppMicroTask>> act, bool missing,
+		Version requiredVersion, Version detectedVersion)
+	{
+		if (missing)
+		{
+			var exception = Assert.Throws<SkyrimNotInstalledException>(() => act())!;
+			Assert.That(exception.RequiredVersion, Is.EqualTo(requiredVersion));
+		}
+		else
+		{
+			var exception = Assert.Throws<SkyrimVersionMismatchException>(() => act())!;
+			Assert.Multiple(() =>
+			{
+				Assert.That(exception.DetectedVersion, Is.EqualTo(detectedVersion));
+				Assert.That(exception.RequiredVersion, Is.EqualTo(requiredVersion));
+			});
+		}
+	}
+
+	private static IEnumerable<AppTask> Flatten(AppTask task) =>
+		task.Dependencies.SelectMany(Flatten).Prepend(task);
+
 	private static IReadOnlyList<ModComponentOption> GraphPackOptions(ModpackComponentsOffer offer) =>
 		offer.Components.SingleOrDefault(x => x.Definition.Kind == InstallComponentKind.ModChoice)?.Options ?? [];
 
@@ -1250,6 +1751,7 @@ public sealed class AppTaskProviderTests
 	private static async Task<(AppTaskProvider Sut, AppTask Task)> CreateRunGameSutAsync(AutoMocker mocker, GameLaunch launch)
 	{
 		mocker.Use<IEnumerable<IGameEnvironmentProvider>>([]);
+		SetupSkyrimInstalled(mocker);
 		mocker.GetMock<IFeedProvider>().Setup(x => x.GetModpackFeedItems(CancellationToken.None)).ReturnsAsync([]);
 		var factory = mocker.GetMock<IMicroTasksFactory>();
 		factory.Setup(x => x.CreateDelegateMicroTask(

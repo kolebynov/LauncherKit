@@ -50,7 +50,7 @@ public static class FeedValidator
 		{
 			var location = $"Лаунчер {Label(launcher.Version, index)}";
 			errors.Check(location, "Версия", FeedRules.Version, launcher.Version);
-			errors.DownloadInfo(location, launcher.DownloadInfo);
+			errors.LauncherDownloads(location, launcher.Downloads);
 			errors.Localized(location, "Список изменений", launcher.ChangelogPath, optional: true);
 		}
 
@@ -270,6 +270,35 @@ public static class FeedValidator
 		{
 			Check(location, "Путь S3", FeedRules.Required, downloadInfo.S3Path);
 			Check(location, "Хеш", FeedRules.OptionalSha256, downloadInfo.Hash);
+		}
+
+		/// <summary>Checks a launcher's per-edition downloads: at least one canonical edition, each with its own download.</summary>
+		public void LauncherDownloads(string location, Dictionary<string, DownloadInfoModel> downloads)
+		{
+			var downloadsLocation = $"{location} › Загрузки";
+			if (downloads.Count == 0)
+			{
+				Add(downloadsLocation, $"Нужна загрузка хотя бы для одного издания: {string.Join(" или ", FeedRules.LauncherEditions)}.");
+				return;
+			}
+
+			foreach (var (edition, download) in downloads)
+			{
+				var editionLocation = $"{downloadsLocation} › {edition}";
+				if (FeedRules.LauncherEditionKey(edition) is not null)
+				{
+					Add(editionLocation, $"Неизвестное издание «{edition}». Допустимы только {string.Join(" и ", FeedRules.LauncherEditions)}.");
+					continue;
+				}
+
+				if (download is null)
+				{
+					Add(editionLocation, "Загрузка не указана.");
+					continue;
+				}
+
+				DownloadInfo(editionLocation, download);
+			}
 		}
 
 		public void UniqueVersions(string location, IEnumerable<string> versions)

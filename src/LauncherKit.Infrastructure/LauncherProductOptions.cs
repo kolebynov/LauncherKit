@@ -17,7 +17,8 @@ public sealed class LauncherProductOptions
 		string userModsSeparator,
 		string requiredSkyrimVersion,
 		string registryKey,
-		string version)
+		string version,
+		LauncherEdition edition)
 	{
 		SkyrimDataDirectoryName = Require(skyrimDataDirectoryName, nameof(SkyrimDataDirectoryName));
 		LocalDatabaseFileName = Require(localDatabaseFileName, nameof(LocalDatabaseFileName));
@@ -33,6 +34,7 @@ public sealed class LauncherProductOptions
 		RequiredSkyrimVersion = Require(requiredSkyrimVersion, nameof(RequiredSkyrimVersion));
 		RegistryKey = Require(registryKey, nameof(RegistryKey));
 		Version = Require(version, nameof(Version));
+		Edition = RequireEdition(edition);
 	}
 
 	public string SkyrimDataDirectoryName { get; }
@@ -54,11 +56,18 @@ public sealed class LauncherProductOptions
 	public string RegistryKey { get; }
 	/// <summary>The running launcher's build version, e.g. <c>1.25.0</c> or <c>1.25.0-beta.42</c>.</summary>
 	public string Version { get; }
+	/// <summary>The build edition compiled into the launcher; <see cref="LauncherEdition.Standard"/> unless selected at build time.</summary>
+	public LauncherEdition Edition { get; }
 
 	private static string Require(string value, string name) =>
 		!string.IsNullOrWhiteSpace(value)
 			? value
 			: throw new ArgumentException($"Consumer product identity requires {name}.", name);
+
+	private static LauncherEdition RequireEdition(LauncherEdition edition) =>
+		edition is LauncherEdition.Standard or LauncherEdition.Community
+			? edition
+			: throw new ArgumentException($"Consumer product identity requires a defined Edition, not '{edition}'.", nameof(Edition));
 
 	/// <summary>Supplies every required identity string and builds the validated options.</summary>
 	public sealed class Builder
@@ -77,6 +86,8 @@ public sealed class LauncherProductOptions
 		public required string RequiredSkyrimVersion { get; init; }
 		public required string RegistryKey { get; init; }
 		public required string Version { get; init; }
+		/// <summary>The build edition; defaults to <see cref="LauncherEdition.Standard"/>.</summary>
+		public LauncherEdition Edition { get; init; } = LauncherEdition.Standard;
 
 		/// <summary>Rejects an incomplete identity before configuration or installation state is accessed.</summary>
 		public LauncherProductOptions Build() => new(
@@ -93,6 +104,7 @@ public sealed class LauncherProductOptions
 			UserModsSeparator,
 			RequiredSkyrimVersion,
 			RegistryKey,
-			Version);
+			Version,
+			Edition);
 	}
 }

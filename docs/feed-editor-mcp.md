@@ -26,8 +26,8 @@ For examples and launcher behavior, call `resources/list`, then `resources/read`
 
 - `feed:installation` — actions, placement, choices and conditions.
 - `feed:dependencies` — required mods, alternatives, version ranges and component installation.
-- `feed:releases` — full and incremental updates, patch order, backups and uninstall safety.
-- `feed:content` — translations, object keys, uploads, download hashes and prerelease access.
+- `feed:releases` — full and incremental updates, launcher editions, patch order, backups and uninstall safety.
+- `feed:content` — translations, object keys, uploads, launcher edition downloads, download hashes and prerelease access.
 
 An editor built with a consumer's product props (the kit's `PublishFeedEditor` target or the `LauncherProductProps` Docker build arg) also bundles `feed:product` and advertises it in `instructions` and in the installation, releases and content guides:
 
@@ -59,6 +59,28 @@ Paths are case-sensitive JSON Pointers. `""` is the root, `/Mods/3` is the fourt
 MCP authoring requires both `S3Path` and `Hash` on every `DownloadInfo` in the final preview or save: removing a hash, omitting it from a new download, or supplying a non-64-hex value fails validation without writing. This requirement is specific to MCP; the browser editor and launcher still accept legacy downloads without a hash. `read_feed` and `browse_feed` also remain read-only and can inspect such feeds for repair, but a whole-feed MCP patch cannot save until every missing hash has been replaced with the asset's real SHA-256. Never invent a hash or add `Size` to a download.
 
 If another editor saved first, reread the feed, check identities and indices, and reconsider the changes against the new ETag. Never just substitute a new ETag and retry. After a network failure, reread before deciding whether another edit is needed. Unsaved browser changes are private to that browser.
+
+## Launcher releases and editions
+
+Each entry in `Launchers` is one release with shared `Version`, `ChangelogPath` and `SupportsNewModpackVersions`; its setup files live in `Downloads`, an object keyed by the exact edition names `Standard` and `Community`. Include at least one edition, never an empty, null or unknown key. A launcher build only sees releases that include a download for its own edition, with no fallback to the other edition's file. `Version` stays unique across the list; do not add a second launcher list or repeat a release for another edition.
+
+Call `get_feed_schema` at `/Launchers/0/Downloads` (or `/Launchers/-/Downloads/Standard` and `/Launchers/-/Downloads/Community`) before editing. Change one edition at a time, for example after previewing a `test` on `/Launchers/0/Version`:
+
+```json
+{
+  "etag": "\"v1\"",
+  "dryRun": true,
+  "operations": [
+    {"op": "test", "path": "/Launchers/0/Version", "value": "1.20.0"},
+    {"op": "replace", "path": "/Launchers/0/Downloads/Community", "value": {
+      "S3Path": "Launchers/Launcher-Community_1.20.0.exe",
+      "Hash": "<the file's real 64-hex SHA-256>"
+    }}
+  ]
+}
+```
+
+Replace the placeholder with the downloaded asset's actual SHA-256. A release may have only `Standard`, only `Community`, or both; give each present edition its own distinct basename and valid hash, and remove an obsolete edition key with a separate `remove` operation.
 
 ## Upload a local file
 

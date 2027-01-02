@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using LauncherKit.FeedEditor.Feed;
 using LauncherKit.FeedEditor.Feed.Json;
 using LauncherKit.FeedEditor.Mcp;
+using LauncherEdition = LauncherKit.Infrastructure.LauncherEdition;
 
 namespace LauncherKit.FeedEditor.Tests.Mcp;
 
@@ -47,7 +48,8 @@ public sealed class FeedSchemaTests
 	[TestCase("/InstallComponents/0/Options/0/Description/ru")]
 	[TestCase("/Modpacks/0/Patches/0/InstallSteps/-/Actions/0/Steps/0/Options/0/Description/ru")]
 	[TestCase("/Mods/3/Items/0/Patches/0/InstallSteps/0/Actions/0/DownloadInfo/Hash")]
-	[TestCase("/Launchers/-/DownloadInfo/S3Path")]
+	[TestCase("/Launchers/-/Downloads/Standard/S3Path")]
+	[TestCase("/Launchers/-/Downloads/Community/Hash")]
 	public void Get_AbsentNestedField_ReturnsStandaloneStringSchema(string path)
 	{
 		var schema = FeedSchema.Get(path);
@@ -169,11 +171,83 @@ public sealed class FeedSchemaTests
 		});
 	}
 
+	[Test]
+	public void Get_LauncherDownloads_IsClosedTwoEditionMapRequiringAtLeastOneDownload()
+	{
+		var launcher = FeedSchema.Get("/Launchers/-");
+		var schema = launcher["properties"]!["Downloads"]!;
+		var properties = schema["properties"]!.AsObject();
+		var editions = new[] { nameof(LauncherEdition.Standard), nameof(LauncherEdition.Community) };
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(launcher["required"]!.AsArray().Select(x => x!.GetValue<string>()), Does.Contain("Downloads"));
+			Assert.That(launcher["properties"]!.AsObject().ContainsKey("DownloadInfo"), Is.False);
+			Assert.That(schema["type"]!.GetValue<string>(), Is.EqualTo("object"));
+			Assert.That(properties.Select(x => x.Key), Is.EquivalentTo(editions));
+			Assert.That(schema["additionalProperties"]!.GetValue<bool>(), Is.False);
+			Assert.That(schema["minProperties"]!.GetValue<int>(), Is.EqualTo(1));
+			Assert.That(schema["required"], Is.Null);
+			Assert.That(schema["description"]!.GetValue<string>(),
+				Does.Contain("edition").And.Contain(nameof(LauncherEdition.Standard)).And.Contain(nameof(LauncherEdition.Community)));
+			foreach (var edition in editions)
+			{
+				var download = properties[edition]!;
+				Assert.That(download["description"]!.GetValue<string>(), Does.Contain(edition), $"Download description {edition}");
+				Assert.That(download["required"]!.AsArray().Select(x => x!.GetValue<string>()),
+					Is.EquivalentTo(new[] { "S3Path", "Hash" }), $"Download required {edition}");
+				Assert.That(download["properties"]!["Hash"]!["format"]!.GetValue<string>(), Is.EqualTo("sha256"), $"Hash format {edition}");
+				Assert.That(download["properties"]!["Hash"]!["pattern"]!.GetValue<string>(),
+					Is.EqualTo($"^[0-9A-Fa-f]{{{FeedRules.Sha256HexLength}}}$"), $"Hash pattern {edition}");
+			}
+		});
+	}
+
+	[TestCase("""{"op":"remove","path":"/Launchers/0/Downloads"}""")]
+	[TestCase("""{"op":"replace","path":"/Launchers/0/Downloads","value":null}""")]
+	[TestCase("""{"op":"replace","path":"/Launchers/0/Downloads","value":{}}""")]
+	public void Validate_LauncherDownloads_MissingNullOrEmpty_Rejects(string operations)
+	{
+		var feed = Patched(operations);
+
+		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains("Downloads"));
+	}
+
+	[TestCase("Xbox")]
+	[TestCase("standard")]
+	[TestCase("community")]
+	[TestCase(" Standard")]
+	public void Validate_LauncherDownloads_UnknownEdition_Rejects(string edition)
+	{
+		var hash = new string('A', FeedRules.Sha256HexLength);
+		var feed = Patched($$$"""{"op":"add","path":"/Launchers/0/Downloads/{{{edition}}}","value":{"S3Path":"Launchers/other.exe","Hash":"{{{hash}}}"}}""");
+
+		Assert.That(() => FeedSchema.Validate(feed), Throws.ArgumentException.With.Message.Contains("Downloads"));
+	}
+
+	[TestCase(nameof(LauncherEdition.Standard))]
+	[TestCase(nameof(LauncherEdition.Community))]
+	public void Validate_LauncherDownloads_SingleCanonicalEdition_RemainsValid(string keptEdition)
+	{
+		var removedEdition = keptEdition == nameof(LauncherEdition.Standard)
+			? nameof(LauncherEdition.Community)
+			: nameof(LauncherEdition.Standard);
+		var feed = Patched($$"""{"op":"remove","path":"/Launchers/0/Downloads/{{removedEdition}}"}""");
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(() => FeedSchema.Validate(feed), Throws.Nothing);
+			Assert.That(FeedValidator.Validate(FeedJson.Deserialize(feed.ToJsonString())), Is.Empty);
+		});
+	}
+
 	[TestCase("/mods")]
 	[TestCase("/Mods/01/Name")]
 	[TestCase("/Mods/0/Name/en")]
 	[TestCase("/Mods/0/Items/0/Placement/Kind")]
 	[TestCase("/BetaVersions/a~2b")]
+	[TestCase("/Launchers/0/Downloads/Unknown")]
+	[TestCase("/Launchers/0/Downloads/standard")]
 	public void Get_InvalidWirePath_RejectsRequest(string path)
 	{
 		Assert.That(() => FeedSchema.Get(path), Throws.ArgumentException);
@@ -401,7 +475,8 @@ public sealed class FeedSchemaTests
 
 	[TestCase("/SkyrimDownloadInfo")]
 	[TestCase("/SevenZipDownloadInfo")]
-	[TestCase("/Launchers/-/DownloadInfo")]
+	[TestCase("/Launchers/-/Downloads/Standard")]
+	[TestCase("/Launchers/-/Downloads/Community")]
 	[TestCase("/Modpacks/-/DownloadInfo")]
 	[TestCase("/Modpacks/-/Patches/-/DownloadInfo")]
 	[TestCase("/Mods/-/Items/-/ArchiveDownloadInfo")]
@@ -545,7 +620,8 @@ public sealed class FeedSchemaTests
 	}
 
 	[TestCase("/SkyrimDownloadInfo/Hash")]
-	[TestCase("/Launchers/0/DownloadInfo/Hash")]
+	[TestCase("/Launchers/0/Downloads/Standard/Hash")]
+	[TestCase("/Launchers/0/Downloads/Community/Hash")]
 	[TestCase("/Modpacks/0/DownloadInfo/Hash")]
 	[TestCase("/Modpacks/0/Patches/0/DownloadInfo/Hash")]
 	[TestCase("/Mods/0/Items/0/ArchiveDownloadInfo/Hash")]
@@ -579,7 +655,7 @@ public sealed class FeedSchemaTests
 		}
 	}
 
-	[TestCase("""{"op":"replace","path":"/Launchers/0/DownloadInfo","value":{"S3Path":"Launchers/new.exe"}}""")]
+	[TestCase("""{"op":"replace","path":"/Launchers/0/Downloads/Standard","value":{"S3Path":"Launchers/new.exe"}}""")]
 	[TestCase("""{"op":"add","path":"/Mods/0/Items/0/InstallSteps/0/Actions/-","value":{"$type":"InstallMod","DownloadInfo":{"S3Path":"Mods/a.7z"},"ModName":"A"}}""")]
 	public void Validate_OmittedDownloadHash_Rejects(string operation)
 	{

@@ -1,9 +1,10 @@
 ﻿using System.Diagnostics;
+using Microsoft.Extensions.Options;
 using LauncherKit.Infrastructure;
 
 namespace LauncherKit.Core.Utils;
 
-public sealed class SkyrimInstallationChecker : ISkyrimInstallationChecker
+public sealed class SkyrimInstallationChecker(IOptions<LauncherProductOptions> product) : ISkyrimInstallationChecker
 {
 	public SkyrimDirectoryCheckResult CheckSkyrimDirectory(string? directory)
 	{
@@ -32,5 +33,18 @@ public sealed class SkyrimInstallationChecker : ISkyrimInstallationChecker
 				versionInfo.ProductPrivatePart);
 
 		return new SkyrimDirectoryCheckResult.SkyrimDirectory(version);
+	}
+
+	public SkyrimInstallationCheckResult CheckSkyrimInstallation(string? directory)
+	{
+		var requiredVersion = Version.Parse(product.Value.RequiredSkyrimVersion);
+		return CheckSkyrimDirectory(directory) switch
+		{
+			SkyrimDirectoryCheckResult.NotSkyrimDirectory => new SkyrimInstallationCheckResult.Missing(requiredVersion),
+			SkyrimDirectoryCheckResult.SkyrimDirectory(var detectedVersion) when detectedVersion == requiredVersion =>
+				SkyrimInstallationCheckResult.Installed.Instance,
+			SkyrimDirectoryCheckResult.SkyrimDirectory(var detectedVersion) =>
+				new SkyrimInstallationCheckResult.VersionMismatch(detectedVersion, requiredVersion),
+		};
 	}
 }

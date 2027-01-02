@@ -21,10 +21,10 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 	private const string ActivatedBetaCodesKey = "ActivatedBetaCodes";
 
 	public async ValueTask<IReadOnlyList<InstallComponent>> GetInstallComponents(CancellationToken cancellationToken) =>
-		(await GetFeed(cancellationToken)).InstallComponents;
+		(await GetFeed(cancellationToken)).Feed.InstallComponents;
 
 	public async ValueTask<IReadOnlyList<Prerequisite>> GetPrerequisites(CancellationToken cancellationToken) =>
-		(await GetFeed(cancellationToken)).Prerequisites;
+		(await GetFeed(cancellationToken)).Feed.Prerequisites;
 
 	/// <summary>How long a loaded feed is served from the cache.</summary>
 	public static readonly TimeSpan FeedLifetime = TimeSpan.FromMinutes(1);
@@ -45,11 +45,14 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 		ModpackChangelogs = [],
 	};
 
+	private static readonly IReadOnlyList<LauncherFeedItem> DefaultLaunchers = [];
+
 	private readonly IDiscordAccountService _discordAccountService;
 	private readonly IDownloadServerFallback _downloadServerFallback;
 	private readonly IHttpClientFactory _httpClientFactory;
 	private readonly IGlobalKeyValueStorage _keyValueStorage;
 	private readonly TimeProvider _timeProvider;
+	private readonly LauncherEdition _launcherEdition;
 	private readonly ILogger<FeedProvider> _logger;
 	private readonly Subject<Unit> _betaAccessChangedSubject = new();
 	private readonly Subject<FeedLoadEvent> _loadEventsSubject = new();
@@ -60,7 +63,7 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 	private Task<CachedFeed>? _feedTask;
 
 	// The last successfully loaded feed, served after a failed load. Only LoadFeed uses it, and loads never overlap.
-	private FeedData? _lastLoadedFeed;
+	private CachedFeed? _lastLoadedFeed;
 
 	public Observable<Unit> BetaAccessChanged => _betaAccessChangedSubject;
 
@@ -68,13 +71,15 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 
 	public FeedProvider(IDownloadServerFallback downloadServerFallback,
 		IGlobalKeyValueStorage keyValueStorage, IHttpClientFactory httpClientFactory, TimeProvider timeProvider,
-		IDiscordAccountService discordAccountService, IOptions<FeedSettings> feedSettings, ILogger<FeedProvider> logger)
+		IDiscordAccountService discordAccountService, IOptions<FeedSettings> feedSettings,
+		IOptions<LauncherProductOptions> productOptions, ILogger<FeedProvider> logger)
 	{
 		_downloadServerFallback = downloadServerFallback;
 		_keyValueStorage = keyValueStorage;
 		_httpClientFactory = httpClientFactory;
 		_timeProvider = timeProvider;
 		_discordAccountService = discordAccountService;
+		_launcherEdition = productOptions.Value.Edition;
 		_logger = logger;
 		_feedPath = feedSettings.Value.FeedPath;
 		_linkedAccountSubscription = discordAccountService.LinkedAccountChanged
@@ -90,7 +95,7 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 		}
 
 		var hashedBetaCode = HashBetaCode(betaCode);
-		var feed = await GetFeed(cancellationToken);
+		var feed = (await GetFeed(cancellationToken)).Feed;
 		if (feed.BetaVersions?.ContainsKey(hashedBetaCode) ?? false)
 		{
 			_keyValueStorage.Set(
@@ -106,7 +111,7 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 	public async ValueTask<IEnumerable<ModpackFeedItem>> GetModpackFeedItems(CancellationToken cancellationToken)
 	{
 		var activatedBetaCodes = GetHashedActivatedBetaCodes();
-		var feedData = await GetFeed(cancellationToken);
+		var feedData = (await GetFeed(cancellationToken)).Feed;
 		BetaRole? betaRole = null;
 		var offeredItems = new List<ModpackFeedItem>(feedData.Modpacks.Count);
 		foreach (var modpackFeed in feedData.Modpacks)
@@ -144,43 +149,40 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 
 	public async ValueTask<BetaAccessRoles> GetBetaAccessRoles(CancellationToken cancellationToken)
 	{
-		var feedData = await GetFeed(cancellationToken);
+		var feedData = (await GetFeed(cancellationToken)).Feed;
 		return new BetaAccessRoles(feedData.SponsorRoleIds ?? [], feedData.DeveloperRoleIds ?? []);
 	}
 
-	public async ValueTask<IReadOnlyList<LauncherFeedItem>> GetLauncherFeedItems(CancellationToken cancellationToken)
-	{
-		var feedData = await GetFeed(cancellationToken);
-		return feedData.Launchers;
-	}
+	public async ValueTask<IReadOnlyList<LauncherFeedItem>> GetLauncherFeedItems(CancellationToken cancellationToken) =>
+		(await GetFeed(cancellationToken)).Launchers;
 
 	public async ValueTask<IReadOnlyList<ModFeedData>> GetModFeedDatas(CancellationToken cancellationToken)
 	{
-		var feedData = await GetFeed(cancellationToken);
+		var feedData = (await GetFeed(cancellationToken)).Feed;
 		return feedData.Mods;
 	}
 
 	public async ValueTask<IReadOnlyList<ModCategoryFeedData>> GetModCategories(CancellationToken cancellationToken)
 	{
-		var feedData = await GetFeed(cancellationToken);
+		var feedData = (await GetFeed(cancellationToken)).Feed;
 		return feedData.ModCategories;
 	}
 
 	public async ValueTask<IReadOnlyList<ModpackChangelogFeedItem>> GetModpackChangelogs(CancellationToken cancellationToken)
 	{
-		var feedData = await GetFeed(cancellationToken);
+		var feedData = (await GetFeed(cancellationToken)).Feed;
 		return feedData.ModpackChangelogs;
 	}
 
 	public async ValueTask<DownloadInfo> GetSevenZipDownloadInfo(CancellationToken cancellationToken)
 	{
-		var feedData = await GetFeed(cancellationToken);
+		var feedData = (await GetFeed(cancellationToken)).Feed;
 		return feedData.SevenZipDownloadInfo;
 	}
 
 	public async ValueTask<DownloadInfo> GetSkyrimDownloadInfo(CancellationToken cancellationToken)
 	{
-		var feedData = await GetFeed(cancellationToken);
+		var feedData = (await GetFeed(cancellationToken)).Feed;
 		return feedData.SkyrimDownloadInfo;
 	}
 
@@ -222,7 +224,7 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 		}
 	}
 
-	private ValueTask<FeedData> GetFeed(CancellationToken cancellationToken)
+	private ValueTask<CachedFeed> GetFeed(CancellationToken cancellationToken)
 	{
 		Task<CachedFeed> feedTask;
 		lock (_feedLock)
@@ -239,11 +241,11 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 		}
 
 		return feedTask.IsCompletedSuccessfully
-			? ValueTask.FromResult(feedTask.Result.Feed)
+			? ValueTask.FromResult(feedTask.Result)
 			: WaitForFeed(feedTask, cancellationToken);
 
-		static async ValueTask<FeedData> WaitForFeed(Task<CachedFeed> feedTask, CancellationToken cancellationToken) =>
-			(await feedTask.WaitAsync(cancellationToken)).Feed;
+		static async ValueTask<CachedFeed> WaitForFeed(Task<CachedFeed> feedTask, CancellationToken cancellationToken) =>
+			await feedTask.WaitAsync(cancellationToken);
 	}
 
 	private async Task<CachedFeed> LoadFeed()
@@ -263,17 +265,47 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 				null,
 				disposeToken)).Result;
 			FeedValidator.Validate(feed);
-			_lastLoadedFeed = feed;
+			var cachedFeed = new CachedFeed(feed, ResolveLauncherFeedItems(feed.Launchers),
+				_timeProvider.GetUtcNow() + FeedLifetime);
+			_lastLoadedFeed = cachedFeed;
 			_loadEventsSubject.OnNext(FeedLoadEvent.Succeeded.Instance);
-			return new CachedFeed(feed, _timeProvider.GetUtcNow() + FeedLifetime);
+			return cachedFeed;
 		}
 		catch (Exception e) when (!disposeToken.IsCancellationRequested)
 		{
 			var fallbackFeed = _lastLoadedFeed;
 			_logger.LogError(e, "Failed to load feed. Return {FallbackFeed} feed", fallbackFeed is null ? "default" : "last loaded");
 			_loadEventsSubject.OnNext(new FeedLoadEvent.Failed(e));
-			return new CachedFeed(fallbackFeed ?? DefaultFeedData, _timeProvider.GetUtcNow() + FailedFeedLifetime);
+			var expiresAt = _timeProvider.GetUtcNow() + FailedFeedLifetime;
+			return fallbackFeed is null
+				? new CachedFeed(DefaultFeedData, DefaultLaunchers, expiresAt)
+				: new CachedFeed(fallbackFeed.Feed, fallbackFeed.Launchers, expiresAt);
 		}
+	}
+
+	/// <summary>
+	/// Projects the feed's launcher releases to the running edition, keeping each matching release's shared fields and
+	/// only its own download. A release without a download for this edition is left out; there is no fallback.
+	/// </summary>
+	private IReadOnlyList<LauncherFeedItem> ResolveLauncherFeedItems(IReadOnlyList<LauncherFeedRelease> releases)
+	{
+		var editionKey = LauncherEditionKeys.For(_launcherEdition);
+		var resolved = new List<LauncherFeedItem>(releases.Count);
+		foreach (var release in releases)
+		{
+			if (release.Downloads.TryGetValue(editionKey, out var download))
+			{
+				resolved.Add(new LauncherFeedItem
+				{
+					Version = release.Version,
+					DownloadInfo = download,
+					ChangelogPath = release.ChangelogPath,
+					SupportsNewModpackVersions = release.SupportsNewModpackVersions,
+				});
+			}
+		}
+
+		return resolved;
 	}
 
 	private string[] GetActivatedBetaCodes()
@@ -305,7 +337,7 @@ public sealed class FeedProvider : IFeedProvider, IDisposable
 		return Convert.ToHexString(SHA256.HashData(toHash));
 	}
 
-	private sealed record CachedFeed(FeedData Feed, DateTimeOffset ExpiresAt);
+	private sealed record CachedFeed(FeedData Feed, IReadOnlyList<LauncherFeedItem> Launchers, DateTimeOffset ExpiresAt);
 
 	private enum BetaRole
 	{

@@ -36,6 +36,24 @@ public sealed class SetupAccountFactTextsTests
 			var message = texts.Get(setup);
 			AssertResolved(message);
 			Assert.That(message.Value, Does.Contain("0.1.2").And.Contain("3.4.5"));
+			var missing = new SetupError(null, new Version(3, 4, 5), LauncherEdition.Community);
+			var missingMessage = texts.Get(missing);
+			AssertResolved(missingMessage);
+			Assert.That(missingMessage.Value, Does.Contain("3.4.5"));
+			var mismatch = new SetupError(new Version(0, 1, 2), new Version(3, 4, 5), LauncherEdition.Community);
+			var mismatchMessage = texts.Get(mismatch);
+			AssertResolved(mismatchMessage);
+			Assert.That(mismatchMessage.Value, Does.Contain("0.1.2").And.Contain("3.4.5"));
+			Assert.That(mismatchMessage.Value, Does.Not.Contain("download").And.Not.Contain("скачает"));
+			Assert.That(missingMessage.Value, Does.Not.Contain("download").And.Not.Contain("скачает"));
+			foreach (var value in new[] { message.Value, missingMessage.Value, mismatchMessage.Value })
+			{
+				Assert.That(value, Does.Not.Contain("SkyrimSE.exe").IgnoreCase
+					.And.Not.Contain("docs.google.com").IgnoreCase
+					.And.Not.Contain("manually").IgnoreCase
+					.And.Not.Contain("вручную").IgnoreCase
+					.And.Not.Contain("Steam").IgnoreCase);
+			}
 		}
 		finally
 		{

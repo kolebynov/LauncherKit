@@ -169,6 +169,14 @@ internal sealed class FeedGuidance
 			text. A failed step can leave changed files but the old version, so make steps safe to repeat. Modpack patches
 			never roll back; `CanRollback` has no effect. Set `RequireNewGame` for a patch that requires a fresh game.
 
+			## Launchers
+
+			A launcher update installs the greatest newer `Version` that has a `Downloads` entry for the running edition;
+			releases without that edition are invisible to it and never fall back to the other edition's file. `Version`
+			must be unique across `Launchers`, and `ChangelogPath` and `SupportsNewModpackVersions` are shared by the
+			release's editions. `Downloads` accepts only `Standard` and/or `Community` (at least one); see `feed:content`
+			for the download path and hash rules.
+
 			## Mods
 
 			Each patch version must be unique for the mod, above its base version and below the next base version if any.
@@ -235,6 +243,15 @@ internal sealed class FeedGuidance
 			  downloads without a hash, so use MCP only to repair such feeds by adding each real hash before saving.
 			  Never invent a hash, leave it blank or use an ETag; verify the existing asset independently.
 			  Non-download assets such as logos, Markdown paths and screenshot paths are path-only and have no `Hash` or `Size` in the feed.
+
+			## Launcher editions
+
+			Each `Launchers[]` release stores its setup files in `Downloads`, an object keyed by the exact edition name:
+			`Standard` and/or `Community`. Include at least one; unknown or differently cased keys are invalid. There is
+			no fallback between editions: a launcher build only sees releases that include a download for its own edition.
+			`Version` is unique across `Launchers` and, like `ChangelogPath` and `SupportsNewModpackVersions`, is shared by
+			both editions; do not add a parallel list or repeat the release. Give every present edition its own
+			`DownloadInfo` with a distinct `S3Path` basename and its real `Hash`.
 
 			## Changelog Markdown
 
