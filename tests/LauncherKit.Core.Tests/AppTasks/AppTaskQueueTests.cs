@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using R3;
 using LauncherKit.Core.AppTasks;
+using LauncherKit.Core.AppTasks.CompleteVerifiers;
 using LauncherKit.Core.AppTasks.MicroTasks;
 using LauncherKit.Infrastructure;
 using LauncherKit.TestSupport;
@@ -372,6 +373,94 @@ public sealed class AppTaskQueueTests
 		{
 			Assert.That(recorder.IsCompleted, Is.True);
 			Assert.That(recorder.Error, Is.Null);
+		});
+	}
+
+	[Test]
+	public async Task EnqueueAndWaitForCompletion_CompleteDependency_SkipsDependencyAndRunsDependent()
+	{
+		// Arrange
+		var executionOrder = new List<string>();
+		var dependencyRan = false;
+		var dependency = new AppTask("dependency", new AppTaskDescription.Custom("dependency"), _ =>
+		{
+			dependencyRan = true;
+			return [];
+		}, [], new DelegateCompleteVerifier(_ => ValueTask.FromResult(true)));
+		var root = CreateTask("root", executionOrder, [dependency]);
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		mocker.Use<Microsoft.Extensions.Logging.ILogger<AppTaskQueue>>(NullLogger<AppTaskQueue>.Instance);
+		mocker.Use(TimeProvider.System);
+		var microTasksFactory = mocker.GetMock<IMicroTasksFactory>().Object;
+		ServiceScopeFactoryStub.ScopeFactoryFor(mocker, microTasksFactory);
+		using var sut = mocker.CreateInstance<AppTaskQueue>();
+
+		// Act
+		await TaskAssert.WithinTimeout(sut.EnqueueAndWaitForCompletion(root, CancellationToken.None));
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(dependencyRan, Is.False);
+			Assert.That(executionOrder, Is.EqualTo(new[] { "root" }));
+		});
+	}
+
+	[Test]
+	public async Task Resume_AfterTaskFails_RerunsOnlyFailedTaskNotCompletedDependencies()
+	{
+		// Arrange
+		var dependencyCompletions = 0;
+		var dependency = new AppTask("dependency", new AppTaskDescription.Custom("dependency"), _ => [], [], null)
+		{
+			OnComplete = _ =>
+			{
+				dependencyCompletions++;
+				return ValueTask.CompletedTask;
+			},
+		};
+		var rootAttempts = 0;
+		var root = new AppTask("root", new AppTaskDescription.Custom("root"), _ =>
+		{
+			rootAttempts++;
+			if (rootAttempts == 1)
+			{
+				throw new InvalidOperationException("first attempt fails");
+			}
+
+			return [];
+		}, [dependency], null);
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		mocker.Use<Microsoft.Extensions.Logging.ILogger<AppTaskQueue>>(NullLogger<AppTaskQueue>.Instance);
+		mocker.Use(TimeProvider.System);
+		var microTasksFactory = mocker.GetMock<IMicroTasksFactory>().Object;
+		ServiceScopeFactoryStub.ScopeFactoryFor(mocker, microTasksFactory);
+		using var sut = mocker.CreateInstance<AppTaskQueue>();
+		var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		using var subscription = sut.Events.Subscribe(evt =>
+		{
+			if (evt is AppTaskQueue.Event.TaskFailed(var task, _) && task == root)
+			{
+				failed.TrySetResult();
+			}
+		});
+
+		// Act
+		var enqueueResult = await sut.Enqueue(root, CancellationToken.None);
+		await TaskAssert.WithinTimeout(failed.Task);
+		sut.Resume();
+		var completionTask = enqueueResult switch
+		{
+			AppTaskEnqueueResult.Enqueued(var task) => task,
+			AppTaskEnqueueResult.NotEnqueued => throw new AssertionException("Expected the task to be enqueued"),
+		};
+		await TaskAssert.WithinTimeout(completionTask);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(dependencyCompletions, Is.EqualTo(1));
+			Assert.That(rootAttempts, Is.EqualTo(2));
 		});
 	}
 

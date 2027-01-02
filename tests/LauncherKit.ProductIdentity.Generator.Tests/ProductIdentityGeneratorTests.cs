@@ -21,6 +21,7 @@ public sealed class ProductIdentityGeneratorTests
 		properties["LauncherModOrganizerDirectoryName"] = "[EX] Mod Organizer";
 		properties["LauncherUserModsSeparator"] = "ВАШИ МОДЫ";
 		properties["LauncherModpackVersionFile"] = "[EX] Mod Organizer/mods/version.txt";
+		properties["LauncherEdition"] = "Community";
 
 		// Act
 		var (compilation, diagnostics) = Run(properties);
@@ -36,12 +37,61 @@ public sealed class ProductIdentityGeneratorTests
 			Assert.That(options.ModpackVersionFile, Is.EqualTo(Path.Combine("[EX] Mod Organizer", "mods", "version.txt")));
 			Assert.That(options.RegistryKey, Is.EqualTo(@"HKEY_CURRENT_USER\Software\Example\Launcher"));
 			Assert.That(options.Version, Is.EqualTo("1.25.0-beta.42"));
+			Assert.That(options.Edition, Is.EqualTo(LauncherEdition.Community));
+		});
+	}
+
+	[TestCase("Standard", LauncherEdition.Standard)]
+	[TestCase("Community", LauncherEdition.Community)]
+	public void Generate_KnownEdition_EmitsTypedConstantAndSetsOptions(string edition, LauncherEdition expected)
+	{
+		// Arrange
+		var properties = CompleteProperties();
+		properties["LauncherEdition"] = edition;
+
+		// Act
+		var (compilation, diagnostics) = Run(properties);
+		var field = WithProductIdentity(compilation, "Example.Product", type => type.GetField("Edition")!);
+		var options = CreateOptions(compilation, "Example.Product");
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(diagnostics, Is.Empty);
+			Assert.That(field.FieldType, Is.EqualTo(typeof(LauncherEdition)));
+			Assert.That(field.IsLiteral, Is.True);
+			Assert.That(field.GetValue(null), Is.EqualTo(expected));
+			Assert.That(options.Edition, Is.EqualTo(expected));
+		});
+	}
+
+	[TestCase("Bogus")]
+	[TestCase("community")]
+	[TestCase("Standard ")]
+	public void Generate_UnknownEdition_ReportsErrorWithoutSource(string edition)
+	{
+		// Arrange
+		var properties = CompleteProperties();
+		properties["LauncherEdition"] = edition;
+
+		// Act
+		var (compilation, diagnostics) = Run(properties);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(diagnostics.Select(x => (x.Id, x.Severity, x.GetMessage(CultureInfo.InvariantCulture))), Is.EqualTo(new[]
+			{
+				("LKPI002", DiagnosticSeverity.Error, $"MSBuild property 'LauncherEdition' must be Standard or Community, not '{edition}'"),
+			}));
+			Assert.That(compilation.SyntaxTrees.Count(), Is.EqualTo(1));
 		});
 	}
 
 	[TestCase("LauncherProductNamespace")]
 	[TestCase("LauncherRegistryKey")]
 	[TestCase("LauncherOAuthTokenEntropy")]
+	[TestCase("LauncherEdition")]
 	[TestCase("Version")]
 	public void Generate_MissingOrBlankProperty_ReportsErrorWithoutSource(string property)
 	{
@@ -71,6 +121,7 @@ public sealed class ProductIdentityGeneratorTests
 		var properties = ProductIdentityGenerator.OptionNames.ToDictionary(name => "Launcher" + name, name => (string?)$"{name}-value");
 		properties["LauncherProductNamespace"] = "Example.Product";
 		properties["LauncherRegistryKey"] = @"HKEY_CURRENT_USER\Software\Example\Launcher";
+		properties["LauncherEdition"] = "Community";
 		properties["Version"] = "1.25.0-beta.42";
 		return properties;
 	}
@@ -93,7 +144,11 @@ public sealed class ProductIdentityGeneratorTests
 		return (output, diagnostics);
 	}
 
-	private static LauncherProductOptions CreateOptions(Compilation compilation, string @namespace)
+	private static LauncherProductOptions CreateOptions(Compilation compilation, string @namespace) =>
+		WithProductIdentity(compilation, @namespace,
+			static type => (LauncherProductOptions)type.GetMethod("CreateOptions")!.Invoke(null, null)!);
+
+	private static T WithProductIdentity<T>(Compilation compilation, string @namespace, Func<Type, T> read)
 	{
 		using var stream = new MemoryStream();
 		var result = compilation.Emit(stream);
@@ -103,7 +158,7 @@ public sealed class ProductIdentityGeneratorTests
 		try
 		{
 			var type = context.LoadFromStream(stream).GetType($"{@namespace}.ProductIdentity", throwOnError: true)!;
-			return (LauncherProductOptions)type.GetMethod("CreateOptions")!.Invoke(null, null)!;
+			return read(type);
 		}
 		finally
 		{

@@ -2,11 +2,22 @@
 	<!--
 	Imported at the end of the consumer's product props, which set the Launcher* identity properties. In the C# projects
 	importing those props (the launcher and the log collector), LauncherKit.ProductIdentity.Generator emits
-	$(LauncherProductNamespace).ProductIdentity with a constant per value and CreateOptions(); a missing or blank value
-	fails the build (LKPI001). The installer projects read the same properties (kit/installer).
+	$(LauncherProductNamespace).ProductIdentity with a constant per value, the typed Edition constant and CreateOptions();
+	a missing or blank value fails the build (LKPI001) and an unknown edition fails it (LKPI002). The installer projects
+	read the same properties (kit/installer).
 	Keep the list in sync with ProductIdentityGenerator.OptionNames. Version is the SDK's effective build version
-	(VersionPrefix[-VersionSuffix]), read when the compiler runs.
+	(VersionPrefix[-VersionSuffix]), read when the compiler runs. LauncherEdition is the build edition, Standard by
+	default; it is chosen at build time and is not persisted identity.
 	-->
+	<PropertyGroup>
+		<LauncherEdition Condition="'$(LauncherEdition)' == ''">Standard</LauncherEdition>
+	</PropertyGroup>
+
+	<Target Name="LauncherKitValidateLauncherEdition" BeforeTargets="BeforeBuild">
+		<Error Condition="'$(LauncherEdition)' != 'Standard' and '$(LauncherEdition)' != 'Community'"
+		       Text="LauncherEdition must be Standard or Community, not '$(LauncherEdition)'."/>
+	</Target>
+
 	<ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
 		<CompilerVisibleProperty Include="LauncherProductNamespace"/>
 		<CompilerVisibleProperty Include="LauncherSkyrimDataDirectoryName"/>
@@ -23,6 +34,7 @@
 		<CompilerVisibleProperty Include="LauncherRequiredSkyrimVersion"/>
 		<CompilerVisibleProperty Include="LauncherRegistryKey"/>
 		<CompilerVisibleProperty Include="Version"/>
+		<CompilerVisibleProperty Include="LauncherEdition"/>
 		<ProjectReference Include="$(MSBuildThisFileDirectory)..\src\LauncherKit.ProductIdentity.Generator\LauncherKit.ProductIdentity.Generator.csproj"
 		                  OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
 	</ItemGroup>

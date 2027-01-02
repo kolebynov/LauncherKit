@@ -11,8 +11,15 @@ public class SkyrimDirectoryBrowserViewModel : DirectoryBrowserViewModel
 	public SkyrimDirectoryBrowserViewModel(ISkyrimInstallationChecker installationChecker) =>
 		_installationChecker = installationChecker;
 
+	/// <summary>
+	/// Whether selecting a directory without SkyrimSE.exe appends the <c>Skyrim</c> child folder. Community requires
+	/// an existing installation and therefore keeps the selected directory as is.
+	/// </summary>
+	public bool AppendSkyrimSuffix { get; init; } = true;
+
 	public override void SelectDirectory(string directory) => SelectedDirectory =
-		_installationChecker != null && _installationChecker.CheckSkyrimDirectory(directory) is not SkyrimDirectoryCheckResult.SkyrimDirectory
+		AppendSkyrimSuffix && _installationChecker != null &&
+		_installationChecker.CheckSkyrimDirectory(directory) is not SkyrimDirectoryCheckResult.SkyrimDirectory
 			? Path.Combine(directory, "Skyrim") : directory;
 
 	protected override DirectoryValidationError? ValidateSelectedDirectory(string selectedDirectory) =>

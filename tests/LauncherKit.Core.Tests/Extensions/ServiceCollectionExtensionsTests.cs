@@ -7,6 +7,7 @@ using NuGet.Versioning;
 using Polly.Timeout;
 using LauncherKit.Core.Db;
 using LauncherKit.Core.AppTasks;
+using LauncherKit.Core.AppTasks.MicroTasks;
 using LauncherKit.Core.Extensions;
 using LauncherKit.Core.Feed;
 using LauncherKit.Core.FileStorage;
@@ -65,6 +66,49 @@ public sealed class ServiceCollectionExtensionsTests
 		Assert.That(provider.GetRequiredService<IFeedScreenshotLoader>(),
 			Is.SameAs(scoped.GetRequiredService<IFeedScreenshotLoader>()));
 		Assert.That(provider.GetRequiredService<IOptions<AppSettings>>().Value.DisableGameTimeTracking, Is.False);
+	}
+
+	[Test]
+	public async Task AddLauncherKitCore_CommunitySavedSkyrimWithoutExecutable_ResolvesTaskServices()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var skyrimDirectory = Path.Combine(temp.Path, "Skyrim");
+		var appDataDirectory = Path.Combine(temp.Path, "Data");
+		var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+		{
+			["App:AppDataDirectory"] = appDataDirectory,
+			["App:SkyrimDirectory"] = skyrimDirectory,
+			["Feed:FeedPath"] = "feed.json",
+		}).Build();
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		mocker.GetMock<ILaunchersRootDirectoryManager>().SetupGet(x => x.Directory).Returns(temp.Path);
+		mocker.GetMock<IGlobalKeyValueStorage>().Setup(x => x.Get(It.IsAny<string>())).Returns((string?)null);
+		mocker.GetMock<IAppVersionProvider>().SetupGet(x => x.Version).Returns(NuGetVersion.Parse("1.0.0"));
+		var services = new ServiceCollection();
+		services.AddLogging();
+		services.AddSingleton(mocker.GetMock<ILaunchersRootDirectoryManager>().Object);
+		services.AddSingleton(mocker.GetMock<IGlobalKeyValueStorage>().Object);
+		services.AddSingleton(mocker.GetMock<IAppVersionProvider>().Object);
+		services.AddSingleton(mocker.GetMock<IApplicationLifetime>().Object);
+		services.AddSingleton(mocker.GetMock<IExternalBrowser>().Object);
+		services.AddLauncherKitCore(configuration, ProductTestSupport.CreateProduct(edition: LauncherEdition.Community));
+		await using var provider = services.BuildServiceProvider();
+		await using var scope = provider.CreateAsyncScope();
+
+		// Act
+		var snapshot = scope.ServiceProvider.GetRequiredService<IOptionsSnapshot<AppSettings>>().Value;
+		var modOrganizer = scope.ServiceProvider.GetRequiredService<IModOrganizerService>();
+		var microTasksFactory = scope.ServiceProvider.GetRequiredService<IMicroTasksFactory>();
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(snapshot.SkyrimDirectory, Is.EqualTo(skyrimDirectory));
+			Assert.That(provider.GetRequiredService<IDirectoryPreparationService>().StartupFailures, Is.Empty);
+			Assert.That(modOrganizer, Is.Not.Null);
+			Assert.That(microTasksFactory, Is.Not.Null);
+		});
 	}
 
 	[Test]

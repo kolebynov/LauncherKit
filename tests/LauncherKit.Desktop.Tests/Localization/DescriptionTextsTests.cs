@@ -174,6 +174,8 @@ public sealed class DescriptionTextsTests
 				new ModNotSupportedModpackVersionException("mod-marker", new NuGetVersion("1.2.3")),
 				new ModOrganizerAlreadyRunningException(),
 				new DownloadStalledException(TimeSpan.FromSeconds(10)),
+				new SkyrimNotInstalledException(new Version(1, 5, 97, 0)),
+				new SkyrimVersionMismatchException(new Version(1, 6, 1170, 0), new Version(1, 5, 97, 0)),
 				new InvalidOperationException("diagnostic-marker"),
 			];
 			foreach (var exception in values) AssertResolved(exceptions.Get(exception));

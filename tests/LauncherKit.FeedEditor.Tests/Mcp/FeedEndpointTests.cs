@@ -174,6 +174,28 @@ public sealed class FeedEndpointTests
 	}
 
 	[Test]
+	public async Task Connect_Guidance_ExplainsLauncherEditionDownloadsWithoutStorage()
+	{
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		await using var app = await Start(mocker);
+		await using var client = await Connect(app);
+		var contentResult = await client.ReadResourceAsync("feed:content");
+		var content = (TextResourceContents)contentResult.Contents.Single();
+		var releasesResult = await client.ReadResourceAsync("feed:releases");
+		var releases = (TextResourceContents)releasesResult.Contents.Single();
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(content.Text, Does.Contain("Launcher editions").And.Contain("Downloads")
+				.And.Contain(nameof(LauncherEdition.Standard)).And.Contain(nameof(LauncherEdition.Community)));
+			Assert.That(content.Text, Does.Contain("no fallback").IgnoreCase);
+			Assert.That(releases.Text, Does.Contain("## Launchers").And.Contain("Downloads")
+				.And.Contain(nameof(LauncherEdition.Standard)).And.Contain(nameof(LauncherEdition.Community)));
+		});
+		mocker.GetMock<IR2ClientFactory>().VerifyNoOtherCalls();
+	}
+
+	[Test]
 	public async Task CallTool_HeadlessEdit_PreviewsThenSavesOnceAndReadsNewVersion()
 	{
 		var mocker = new AutoMocker(MockBehavior.Strict);
@@ -246,6 +268,27 @@ public sealed class FeedEndpointTests
 		storage.Verify(x => x.PutObjectAsync(It.IsAny<PutObjectRequest>(), It.IsAny<CancellationToken>()), Times.Never);
 	}
 
+	[TestCase("""[{"op":"remove","path":"/Launchers/0/Downloads"}]""")]
+	[TestCase("""[{"op":"replace","path":"/Launchers/0/Downloads","value":{}}]""")]
+	[TestCase("""[{"op":"add","path":"/Launchers/0/Downloads/Xbox","value":{"S3Path":"Launchers/other.exe","Hash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}]""")]
+	public async Task Patch_InvalidLauncherDownloads_RejectsPreviewAndSave(string operations)
+	{
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		var storage = SetupStorage(mocker, () => (FeedFixtures.StoredFeedJson(), ETag));
+		await using var app = await Start(mocker);
+		await using var client = await Connect(app);
+		var patch = Patch(operations);
+
+		foreach (var dryRun in new[] { true, false })
+		{
+			patch["dryRun"] = dryRun;
+			var result = await client.CallToolAsync("patch_feed", patch);
+			Assert.That(result.IsError, Is.True);
+		}
+
+		storage.Verify(x => x.PutObjectAsync(It.IsAny<PutObjectRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+	}
+
 	[TestCase("/SkyrimDownloadInfo/Hash", "")]
 	[TestCase("/SkyrimDownloadInfo/Hash", "   ")]
 	[TestCase("/SkyrimDownloadInfo/Hash", "ABC")]
@@ -271,7 +314,7 @@ public sealed class FeedEndpointTests
 	}
 
 	[TestCase("/SkyrimDownloadInfo/Hash")]
-	[TestCase("/Launchers/0/DownloadInfo/Hash")]
+	[TestCase("/Launchers/0/Downloads/Standard/Hash")]
 	[TestCase("/Modpacks/0/DownloadInfo/Hash")]
 	[TestCase("/Modpacks/0/Patches/0/DownloadInfo/Hash")]
 	[TestCase("/Mods/0/Items/0/ArchiveDownloadInfo/Hash")]
@@ -297,7 +340,7 @@ public sealed class FeedEndpointTests
 		storage.Verify(x => x.PutObjectAsync(It.IsAny<PutObjectRequest>(), It.IsAny<CancellationToken>()), Times.Never);
 	}
 
-	[TestCase("""[{"op":"replace","path":"/Launchers/0/DownloadInfo","value":{"S3Path":"Launchers/new.exe"}}]""")]
+	[TestCase("""[{"op":"replace","path":"/Launchers/0/Downloads/Standard","value":{"S3Path":"Launchers/new.exe"}}]""")]
 	[TestCase("""[{"op":"add","path":"/Mods/0/Items/0/InstallSteps/0/Actions/-","value":{"$type":"InstallMod","DownloadInfo":{"S3Path":"Mods/a.7z"},"ModName":"A"}}]""")]
 	public async Task Patch_OmittingHashFromNewDownload_RejectsPreviewAndSave(string operations)
 	{

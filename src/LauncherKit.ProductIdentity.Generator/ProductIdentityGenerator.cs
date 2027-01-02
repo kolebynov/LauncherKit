@@ -6,10 +6,10 @@ using Microsoft.CodeAnalysis.Text;
 namespace LauncherKit.ProductIdentity.Generator;
 
 /// <summary>
-/// Emits <c>ProductIdentity</c> (one constant per identity value and <c>CreateOptions()</c> building
-/// <c>LauncherProductOptions</c> through its builder's <c>Build()</c>) from the consumer's <c>Launcher*</c> MSBuild
-/// properties and the SDK's <c>Version</c>, which <c>LauncherKit.Product.props</c> makes visible to the compiler. A
-/// missing or blank property fails the build.
+/// Emits <c>ProductIdentity</c> (one string constant per identity value, the typed <c>Edition</c> constant and
+/// <c>CreateOptions()</c> building <c>LauncherProductOptions</c> through its builder's <c>Build()</c>) from the
+/// consumer's <c>Launcher*</c> MSBuild properties and the SDK's <c>Version</c>, which <c>LauncherKit.Product.props</c>
+/// makes visible to the compiler. A missing or blank property fails the build, as does an unknown launcher edition.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ProductIdentityGenerator : IIncrementalGenerator
@@ -44,12 +44,28 @@ public sealed class ProductIdentityGenerator : IIncrementalGenerator
 	/// </summary>
 	public const string VersionProperty = "Version";
 
+	/// <summary>
+	/// The MSBuild property naming the build edition, generated as the typed <c>ProductIdentity.Edition</c>
+	/// constant and set on <c>CreateOptions()</c>. Not part of <see cref="OptionNames"/>, whose values are strings.
+	/// </summary>
+	public const string EditionProperty = "LauncherEdition";
+
 	private const string ModpackVersionFile = "ModpackVersionFile";
+	private const string StandardEdition = "Standard";
+	private const string CommunityEdition = "Community";
 
 	private static readonly DiagnosticDescriptor MissingProperty = new(
 		"LKPI001",
 		"Missing product property",
 		"MSBuild property '{0}' is required to generate the product identity",
+		"LauncherKit.ProductIdentity",
+		DiagnosticSeverity.Error,
+		isEnabledByDefault: true);
+
+	private static readonly DiagnosticDescriptor UnknownEdition = new(
+		"LKPI002",
+		"Unknown launcher edition",
+		"MSBuild property '{0}' must be Standard or Community, not '{1}'",
 		"LauncherKit.ProductIdentity",
 		DiagnosticSeverity.Error,
 		isEnabledByDefault: true);
@@ -70,19 +86,31 @@ public sealed class ProductIdentityGenerator : IIncrementalGenerator
 				return;
 			}
 
+			if (result.UnknownEdition.Length > 0)
+			{
+				output.ReportDiagnostic(Diagnostic.Create(UnknownEdition, Location.None, EditionProperty, result.UnknownEdition));
+				return;
+			}
+
 			output.AddSource("ProductIdentity.g.cs", SourceText.From(result.Source, Encoding.UTF8));
 		});
 	}
 
-	internal static (string Source, string Missing) Generate(AnalyzerConfigOptions options)
+	internal static (string Source, string Missing, string UnknownEdition) Generate(AnalyzerConfigOptions options)
 	{
 		var missing = new List<string>();
 		var @namespace = Read(options, NamespaceProperty, missing);
 		var values = OptionNames.Select(name => (Name: name, Value: Read(options, "Launcher" + name, missing))).ToList();
 		values.Add((VersionProperty, Read(options, VersionProperty, missing)));
+		var edition = Read(options, EditionProperty, missing);
 		if (missing.Count > 0)
 		{
-			return (string.Empty, string.Join(";", missing));
+			return (string.Empty, string.Join(";", missing), string.Empty);
+		}
+
+		if (edition is not (StandardEdition or CommunityEdition))
+		{
+			return (string.Empty, string.Empty, edition);
 		}
 
 		var source = new StringBuilder()
@@ -100,6 +128,9 @@ public sealed class ProductIdentityGenerator : IIncrementalGenerator
 		}
 
 		source
+			.Append("\tpublic const global::LauncherKit.Infrastructure.LauncherEdition Edition = global::LauncherKit.Infrastructure.LauncherEdition.")
+			.Append(edition)
+			.AppendLine(";")
 			.AppendLine()
 			.AppendLine("\tpublic static global::LauncherKit.Infrastructure.LauncherProductOptions CreateOptions() =>")
 			.AppendLine("\t\tnew global::LauncherKit.Infrastructure.LauncherProductOptions.Builder")
@@ -116,8 +147,9 @@ public sealed class ProductIdentityGenerator : IIncrementalGenerator
 			source.AppendLine(",");
 		}
 
+		source.AppendLine("\t\t\tEdition = Edition,");
 		source.AppendLine("\t\t}.Build();").AppendLine("}");
-		return (source.ToString(), string.Empty);
+		return (source.ToString(), string.Empty, string.Empty);
 	}
 
 	private static string Read(AnalyzerConfigOptions options, string property, List<string> missing)

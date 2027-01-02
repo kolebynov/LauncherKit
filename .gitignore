@@ -7,6 +7,7 @@ riderModule.iml
 .idea/
 /.vs
 out/
+out-community/
 
 appsettings.override.json
 launcher.db*

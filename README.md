@@ -102,7 +102,7 @@ src/MyLauncher.Installer/     MSI layout project
 
 ### 2. Product props
 
-One props file defines the product's whole identity. The launcher, the logs collector, the installer and the build all read it. The kit has no default names: a missing or blank value fails the build with `LKPI001`.
+One props file defines the product's whole identity. The launcher, the logs collector, the installer and the build all read it. The kit has no default names: a missing or blank value fails the build with `LKPI001`. The build edition is selected separately from identity with `LauncherEdition` (MSBuild `-p:LauncherEdition=Community` or NUKE `--launcher-edition Community`), defaults to `Standard`, and accepts only `Standard` or `Community`; an unknown value fails the build (`LKPI002` from the generator and an MSBuild error). It is not persisted identity.
 
 ```xml
 <Project>
@@ -139,6 +139,7 @@ One props file defines the product's whole identity. The launcher, the logs coll
 | Property | Meaning |
 |---|---|
 | `VersionPrefix` | Launcher version, compared with the feed's launcher versions. Keep it a literal: the build reads it as XML. NUKE `--version-suffix` adds a prerelease suffix. |
+| `LauncherEdition` | Build edition: `Standard` (default when omitted) or `Community`. Chosen at build time via MSBuild or NUKE; unknown values fail the build. Not persisted identity. |
 | `LauncherProductNamespace` | Namespace of the generated `ProductIdentity` class. |
 | `LauncherSkyrimDataDirectoryName` | Launcher data directory inside the Skyrim directory (local database, backups). |
 | `LauncherLocalDatabaseFileName` | Per-installation SQLite database in that directory. The global database in the launchers root is always `launcher.db`. |
@@ -155,13 +156,13 @@ One props file defines the product's whole identity. The launcher, the logs coll
 | `LauncherRegistryKey` | `HKEY_CURRENT_USER\...` key shared by the installer and the launcher. |
 | `LauncherManufacturer` | Installer manufacturer. |
 | `LauncherInstallerPackageId`, `LauncherInstallerBundleId` | WiX derives the MSI and bundle upgrade codes from these. |
-| `LauncherInstallerOutputName` | Setup file name: `out/{name}_{version}.exe`/`.msi`. Keep it a literal. |
+| `LauncherInstallerOutputName` | Literal installer output name (`{name}`). The build copies the Standard setup/MSI to `out/{name}_{version}.exe`/`.msi` and the Community ones to `out-community/{name}-Community_{version}.exe`/`.msi` (or the `--artifacts-directory` root). Keep it a literal. |
 | `LauncherIconFile`, `LauncherInstallerLogoFile` | Shortcut/Programs and Features icon and the 64x64 setup window logo. |
 | `LauncherInstallerProject` | The consumer's MSI layout project (step 6). |
 
-Every value except `VersionPrefix` is persisted identity. Changing one strands existing installations, databases, linked accounts or upgrades, so a change needs a migration.
+Every identity value except `VersionPrefix` and `LauncherEdition` (and the installer output, icon, layout and customization properties) is persisted identity. Changing one strands existing installations, databases, linked accounts or upgrades, so a change needs a migration.
 
-Each C# project that imports the product props gets a generated `{LauncherProductNamespace}.ProductIdentity` class: a constant per value and `CreateOptions()`, which builds the `LauncherProductOptions` the kit requires through `LauncherProductOptions.Builder` and `Build()`. Besides the `Launcher*` values it carries `Version`, the SDK's effective build version (`VersionPrefix[-VersionSuffix]`, e.g. `1.25.0-beta.42`), which the desktop host logs at startup with the display name; code building `LauncherProductOptions` by hand must use that builder and supply every required value, including `Version`.
+Each C# project that imports the product props gets a generated `{LauncherProductNamespace}.ProductIdentity` class: a string constant per identity value, the typed `Edition` constant (`LauncherEdition.Standard` or `LauncherEdition.Community`) and `CreateOptions()`, which builds the `LauncherProductOptions` the kit requires through `LauncherProductOptions.Builder` and `Build()`. Besides the `Launcher*` values it carries `Version`, the SDK's effective build version (`VersionPrefix[-VersionSuffix]`, e.g. `1.25.0-beta.42`), which the desktop host logs at startup with the display name, and sets `Edition` on the options from `LauncherEdition`. Code building `LauncherProductOptions` by hand must use that builder and supply every required value, including `Version`; `Builder.Edition` defaults to `LauncherEdition.Standard`.
 
 ### 3. Launcher executable
 
@@ -319,6 +320,8 @@ services.TryAddEnumerable(ServiceDescriptor.Scoped<ISetupStepProvider, TermsSetu
 
 A provider returns no steps when its settings are complete. The setup is shown only while some provider returns a step. Moving past the last step saves the settings and sets `State` to `Finished`. The application scope belongs to the Skyrim directory and is replaced only when `App:SkyrimDirectory` changes, so a setup that sets it gets a new scope with the consumer's normal pages; after a setup that does not, the consumer replaces the setup page itself on `Finished`.
 
+Both editions reject a chosen Skyrim directory whose `SkyrimSE.exe` has another version than `LauncherProductOptions.RequiredSkyrimVersion` (`LauncherRequiredSkyrimVersion`): the Skyrim setup step and `SettingsViewModel.SaveSettings` reject a different version with the localized error (keeping the step or unsaved edits). Standard accepts a folder without `SkyrimSE.exe` as an installation target and appends the `Skyrim` suffix to a selected non-Skyrim folder. In the Community edition (`LauncherEdition.Community`), the Skyrim directory must already contain `SkyrimSE.exe` with exactly the required version: the setup step and Settings also reject a missing executable, and the directory browser does not append the `Skyrim` suffix to a selected folder. Configured directory preparation does not check the executable in either edition, so a saved directory with a wrong or (in Community) missing executable opens Home normally and stays set; `DirectoryNotificationsInitializer` checks the saved directory once at startup and warns for a wrong version in both editions and for a missing executable only in Community. In both editions, the installation is checked again before modpack, reinstall, patch, component and launch tasks (including tools) run, leaving a failed task queued so Retry re-checks it after the installation is fixed; Standard's missing-game installation task also rejects an incompatible `SkyrimSE.exe` before downloading and again after downloading before extracting, so it never overwrites a wrong installation. The Community edition never downloads the feed's `SkyrimDownloadInfo` archive.
+
 #### Localization
 
 `DesktopStrings` provides English and Russian default texts for kit facts (tasks, errors, choices). To override or add texts, put `Localization/LauncherKit/DesktopStrings.resx` (plus culture files such as `DesktopStrings.ru.resx`) in the launcher project. The resource name must be `{assembly name}.Localization.LauncherKit.DesktopStrings`. Each culture looks up the consumer's resources first, then the kit's. `App:Language` selects the culture.
@@ -365,7 +368,7 @@ The launcher passes `useCurrentDirectory: true`: the root comes from its working
 
 ### 6. Installer
 
-The kit builds a per-user MSI (no UAC) and a Burn setup bundle `{LauncherInstallerOutputName}_{version}.exe` from the product props. The consumer supplies only the layout project named by `LauncherInstallerProject`. It is not part of the consumer solution; `PublishInstaller` builds it.
+The kit builds a per-user MSI (no UAC) and a Burn setup bundle from the product props. The consumer supplies only the layout project named by `LauncherInstallerProject`. It is not part of the consumer solution; `PublishInstaller` builds it. `LauncherInstallerOutputName` stays the literal name used inside the WiX build; the build copies the Standard pair to `out/{name}_{version}.exe`/`.msi` and the Community pair to `out-community/{name}-Community_{version}.exe`/`.msi` (unless `--artifacts-directory` changes the root). Both editions use the same package and bundle IDs, layout, registry key and data directories, so one installs over the other rather than side by side.
 
 ```xml
 <Project Sdk="WixToolset.Sdk/7.0.1">
@@ -433,24 +436,27 @@ class Build : LauncherBuild
 
 | Target | Result |
 |---|---|
-| `PublishLauncher` | NativeAOT launcher in `out/publish/Launcher`, with development automation disabled. |
+| `PublishLauncher` | NativeAOT launcher in `<artifacts>/publish/Launcher`, with development automation disabled; forwards `--launcher-edition` as MSBuild `LauncherEdition`. |
 | `CleanLauncherSymbols` | Removes `.pdb` files from the launcher output. |
-| `PublishInstaller` | `out/{name}_{version}.exe` (setup) and `.msi`. |
-| `PublishConsoleCollector` | NativeAOT logs collector. |
+| `PublishInstaller` | `<artifacts>/{name}[-Community]_{version}.exe` (setup) and `.msi`. |
+| `PublishConsoleCollector` | NativeAOT logs collector in `<artifacts>/`. |
 | `PublishConsoleHelper` | `LauncherKit.ConsoleHelper`. |
-| `PublishFeedEditor` | Self-contained feed editor in `out/FeedEditor-{runtime}`, built with `LauncherProductProps` from `ProductPropsFile` so its MCP guidance includes `feed:product`. |
-| `Test` | All tests, with TRX and coverage in `out/test-results`. |
-| `Clean` | Deletes `out/`. |
+| `PublishFeedEditor` | Self-contained feed editor in `<artifacts>/FeedEditor-{runtime}`, built with `LauncherProductProps` from `ProductPropsFile` so its MCP guidance includes `feed:product`. |
+| `Test` | All tests, with TRX and coverage in `<artifacts>/test-results`. |
+| `Clean` | Deletes the selected edition's `<artifacts>` root. |
+
+`--launcher-edition Standard|Community` selects the build edition (default `Standard`; an unknown value fails the build). `--artifacts-directory <path>` overrides the edition's default artifact root: `out/` for Standard and `out-community/` for Community. The separate roots mean `Clean` deletes only its own output and Standard and Community builds can coexist in the working tree. `LauncherInstallerOutputName` remains literal; only the final Community artifact names add `-Community`.
 
 ```powershell
-.\build.ps1                              # default targets
+.\build.ps1                              # default targets (Standard, out/)
 .\build.ps1 PublishLauncher
+.\build.ps1 PublishInstaller --launcher-edition Community   # out-community/{name}-Community_{version}.exe/.msi
 .\build.ps1 --version-suffix beta.42     # prerelease: 1.0.0-beta.42
 ```
 
 ### 9. Feed, feed editor and analytics
 
-- **Feed.** `feedV13.json` lists launcher versions, modpacks and their patches and changelogs, install components (`ModChoice`: one of listed mods or none, with an optional per-component default and optional localized `Description` per option; `Mod`: install/skip one mod with a required `DefaultChoice`: `Nothing`, `Install`, or `NotInstall`), prerequisites, ordered mod categories (`ModCategories`: `Id`, localized `Title`, optional inline Markdown `Description`, `IsExclusive`) and mods (`Mods`, each with a `CategoryId`, `IsDiscontinued` and `RequiresNewGame`). A mod not yet updated for the installed modpack shows the `ModNotUpdated` text, which consumers can override. Text is localized with a required `DefaultLanguage`. Downloads carry SHA-256 hashes, and install steps are declarative (`installMod`, `extractArchive`, `removeFileSystemItem`, `mergePlugins`, ...); later steps can depend on what the user picked in a `selectChoices` dialog. The C# contracts are in `src/LauncherKit.Core/Feed`.
+- **Feed.** `feedV13.json` lists launcher releases (`Launchers`: unique `Version`, shared `ChangelogPath` and `SupportsNewModpackVersions`, and a required `Downloads` object keyed by the exact edition names `Standard`/`Community` with one or both `DownloadInfo` entries; the running product edition selects only its own download and never falls back to another edition), modpacks and their patches and changelogs, install components (`ModChoice`: one of listed mods or none, with an optional per-component default and optional localized `Description` per option; `Mod`: install/skip one mod with a required `DefaultChoice`: `Nothing`, `Install`, or `NotInstall`), prerequisites, ordered mod categories (`ModCategories`: `Id`, localized `Title`, optional inline Markdown `Description`, `IsExclusive`) and mods (`Mods`, each with a `CategoryId`, `IsDiscontinued` and `RequiresNewGame`). A mod not yet updated for the installed modpack shows the `ModNotUpdated` text, which consumers can override. Text is localized with a required `DefaultLanguage`. Downloads carry SHA-256 hashes, and install steps are declarative (`installMod`, `extractArchive`, `removeFileSystemItem`, `mergePlugins`, ...); later steps can depend on what the user picked in a `selectChoices` dialog. `SkyrimDownloadInfo` stays required, while the Community edition never downloads that archive. The C# contracts are in `src/LauncherKit.Core/Feed`.
 - **Feed editor.** Edits the feed stored in a Cloudflare R2 bucket; each user signs in with their own R2 credentials. The consumer supplies its bucket as `R2:ServiceUrl` and `R2:BucketName` (`R2:FeedKey` defaults to `feedV13.json`), e.g. as `R2__ServiceUrl`/`R2__BucketName` environment variables. Run it with `dotnet run --project kit/src/LauncherKit.FeedEditor`, adding `-p:LauncherProductProps=<absolute path to product props>` to compile the product's MCP `feed:product` guidance; builds without the property stay generic. `PublishFeedEditor` passes `ProductPropsFile` automatically. In Docker, its `Dockerfile` builds from the consumer root with a `compose.yaml` and `.dockerignore` there; pass the relative product props as the `LauncherProductProps` build arg (never as an environment variable), or omit it for a generic image. Rebuild after changing product identity: the allowlisted facts are compiled in. The bucket needs CORS rules for direct uploads (see AGENTS.md).
 - **Analytics.** `workers/analytics` receives the installation reports the launcher sends on every start. The consumer owns the Wrangler configuration (routes, dataset, secrets):
 

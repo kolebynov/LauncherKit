@@ -2,10 +2,12 @@ using NuGet.Versioning;
 
 namespace LauncherKit.Core.Feed;
 
+/// <summary>A launcher release resolved for the running product edition, with that edition's download.</summary>
 public sealed class LauncherFeedItem
 {
 	public required NuGetVersion Version { get; init; }
 
+	/// <summary>The download for the running product edition.</summary>
 	public required DownloadInfo DownloadInfo { get; init; }
 
 	public LocalizedText? ChangelogPath { get; init; }

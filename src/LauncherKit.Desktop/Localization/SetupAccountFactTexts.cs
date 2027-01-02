@@ -2,6 +2,7 @@ using Microsoft.Extensions.Localization;
 using LauncherKit.Desktop.ViewModels;
 using LauncherKit.Desktop.ViewModels.Setup;
 using LauncherKit.Core.Feed;
+using LauncherKit.Infrastructure;
 
 namespace LauncherKit.Desktop.Localization;
 
@@ -33,6 +34,10 @@ public sealed class SetupAccountFactTexts(IStringLocalizer<DesktopStrings> strin
 		ActivateBetaCodeResult.Success => strings[DesktopStrings.BetaCodeSuccess],
 	};
 
-	public LocalizedString Get(SetupError error) => strings[DesktopStrings.SetupUnsupportedVersion,
-		error.DetectedSkyrimVersion, error.RequiredSkyrimVersion];
+	public LocalizedString Get(SetupError error) =>
+		error.DetectedSkyrimVersion is not { } detectedVersion
+			? strings[DesktopStrings.SetupSkyrimNotFound, error.RequiredSkyrimVersion]
+			: error.Edition == LauncherEdition.Community
+				? strings[DesktopStrings.SetupSkyrimVersionMismatch, detectedVersion, error.RequiredSkyrimVersion]
+				: strings[DesktopStrings.SetupUnsupportedVersion, detectedVersion, error.RequiredSkyrimVersion];
 }

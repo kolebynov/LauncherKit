@@ -1,3 +1,4 @@
+@using LauncherEdition = LauncherKit.Infrastructure.LauncherEdition
 @implements IDisposable
 @inject FeedSession Session
 @inject IDialogService DialogService
@@ -99,25 +100,9 @@
 				</MudTabPanel>
 
 				<MudTabPanel Text="@($"Лаунчеры ({Feed.Launchers.Count})")">
-					<ListEditor TItem="LauncherModel" Items="Feed.Launchers" Factories="LauncherFactories"
-								Title="@(launcher => $"{launcher.Version} — {launcher.DownloadInfo.S3Path}{(launcher.SupportsNewModpackVersions ? " (новые сборки)" : string.Empty)}")">
+					<ListEditor TItem="LauncherModel" Items="Feed.Launchers" Factories="LauncherFactories" Title="LauncherTitle">
 						<ItemContent Context="launcher">
-							<MudStack Spacing="2">
-								<MudGrid Spacing="2">
-									<MudItem xs="12" sm="4">
-										<MudTextField @bind-Value="launcher.Version" Label="Версия" Required="true" Validation="@FeedRules.Version"
-													  Variant="Variant.Outlined" Margin="Margin.Dense" />
-									</MudItem>
-									<MudItem xs="12" sm="8">
-										<LocalizedField @bind-Value="launcher.ChangelogPath" Label="Путь к списку изменений" IsPath="true" Optional="true" />
-									</MudItem>
-									<MudItem xs="12">
-										<MudSwitch @bind-Value="launcher.SupportsNewModpackVersions" Label="Нужен для новых версий сборки" Color="Color.Primary" />
-										<MudText Typo="Typo.caption">Старые лаунчеры сообщают, что для установки новых версий сборки нужно обновиться</MudText>
-									</MudItem>
-								</MudGrid>
-								<DownloadInfoEditor DownloadInfo="launcher.DownloadInfo" Label="Лаунчер" />
-							</MudStack>
+							<LauncherEditor Launcher="launcher" />
 						</ItemContent>
 					</ListEditor>
 				</MudTabPanel>
@@ -170,7 +155,10 @@
 @code {
 	private static readonly IReadOnlyList<ListItemFactory<ModpackModel>> ModpackFactories = [new("релиз сборки", () => new ModpackModel())];
 	private static readonly IReadOnlyList<ListItemFactory<ModpackChangelogModel>> ChangelogFactories = [new("список изменений", () => new ModpackChangelogModel())];
-	private static readonly IReadOnlyList<ListItemFactory<LauncherModel>> LauncherFactories = [new("лаунчер", () => new LauncherModel())];
+	private static readonly IReadOnlyList<ListItemFactory<LauncherModel>> LauncherFactories =
+	[
+		new("лаунчер", () => new LauncherModel { Downloads = { [nameof(LauncherEdition.Standard)] = new DownloadInfoModel() } }),
+	];
 	private static readonly IReadOnlyList<ListItemFactory<ModCategoryModel>> CategoryFactories = [new("категорию", () => new ModCategoryModel())];
 	private static readonly IReadOnlyList<ListItemFactory<InstallComponentModel>> ComponentFactories = [new("компонент", () => new InstallComponentModel())];
 	private static readonly IReadOnlyList<ListItemFactory<PrerequisiteModel>> PrerequisiteFactories = [new("зависимость", () => new PrerequisiteModel())];
@@ -192,6 +180,15 @@
 	}
 
 	protected override void OnInitialized() => _feedChanged = EventCallback.Factory.Create(this, () => { });
+
+	private static string LauncherTitle(LauncherModel launcher)
+	{
+		var downloads = launcher.Downloads.Count == 0
+			? "нет загрузок"
+			: string.Join("; ", launcher.Downloads.Select(entry =>
+				$"{entry.Key}: {(string.IsNullOrWhiteSpace(entry.Value?.S3Path) ? "путь не указан" : entry.Value.S3Path)}"));
+		return $"{launcher.Version} — {downloads}{(launcher.SupportsNewModpackVersions ? " (новые сборки)" : string.Empty)}";
+	}
 
 	private string CategoryTitle(ModCategoryModel category) =>
 		$"{category.Id} — {DefaultLanguageValue(category.Title)}{(category.IsExclusive ? " (только один мод)" : string.Empty)}";

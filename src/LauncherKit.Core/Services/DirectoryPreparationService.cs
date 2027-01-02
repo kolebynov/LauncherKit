@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using R3;
 using LauncherKit.Core.Services.Abstractions;
+using LauncherKit.Core.Utils;
 using LauncherKit.Infrastructure;
 
 namespace LauncherKit.Core.Services;
@@ -16,16 +17,18 @@ public sealed class DirectoryPreparationService : IDirectoryPreparationService, 
 {
 	private readonly IFileSystemUtils _fileSystemUtils;
 	private readonly LauncherProductOptions _product;
+	private readonly ISkyrimInstallationChecker _skyrimInstallationChecker;
 	private readonly ILogger<DirectoryPreparationService> _logger;
 	private readonly Subject<IReadOnlyList<DirectoryFailure>> _chosenDirectoriesRejected = new();
 	private readonly Lock _lock = new();
 	private IReadOnlyList<DirectoryFailure> _startupFailures = [];
 
 	public DirectoryPreparationService(IFileSystemUtils fileSystemUtils, IOptions<LauncherProductOptions> product,
-		ILogger<DirectoryPreparationService> logger)
+		ISkyrimInstallationChecker skyrimInstallationChecker, ILogger<DirectoryPreparationService> logger)
 	{
 		_fileSystemUtils = fileSystemUtils;
 		_product = product.Value;
+		_skyrimInstallationChecker = skyrimInstallationChecker;
 		_logger = logger;
 	}
 
@@ -67,7 +70,7 @@ public sealed class DirectoryPreparationService : IDirectoryPreparationService, 
 				{
 					failures.Add(new DirectoryFailure(DirectorySetting.SkyrimDirectory, skyrimDirectory));
 				}
-				else
+				else if (TryCheckSkyrimInstallation(fullSkyrimDirectory, failures))
 				{
 					TryPrepareSkyrimDirectory(fullSkyrimDirectory, failures);
 				}
@@ -125,6 +128,10 @@ public sealed class DirectoryPreparationService : IDirectoryPreparationService, 
 		}
 	}
 
+	/// <summary>
+	/// Ensures the Skyrim directory and its local data folder. Configured paths skip the installation check so a saved
+	/// folder opens Home; <see cref="PrepareChosenDirectories"/> checks chosen paths before calling this.
+	/// </summary>
 	private bool TryPrepareSkyrimDirectory(string skyrimDirectory, List<DirectoryFailure> failures)
 	{
 		if (!TryEnsureDirectory(DirectorySetting.SkyrimDirectory, skyrimDirectory, failures))
@@ -134,6 +141,33 @@ public sealed class DirectoryPreparationService : IDirectoryPreparationService, 
 
 		var localDataDirectory = Path.Combine(skyrimDirectory, _product.SkyrimDataDirectoryName);
 		return TryEnsureDirectory(DirectorySetting.SkyrimDirectory, localDataDirectory, failures);
+	}
+
+	/// <summary>
+	/// Checks a user-chosen Skyrim directory before preparing it: another version is rejected in both editions, while
+	/// a missing executable is rejected only in Community and accepted as an installation target in Standard.
+	/// </summary>
+	private bool TryCheckSkyrimInstallation(string skyrimDirectory, List<DirectoryFailure> failures)
+	{
+		DirectoryFailure? failure = _skyrimInstallationChecker.CheckSkyrimInstallation(skyrimDirectory) switch
+		{
+			SkyrimInstallationCheckResult.Installed => (DirectoryFailure?)null,
+			SkyrimInstallationCheckResult.Missing(var requiredVersion)
+				when _product.Edition == LauncherEdition.Community => new DirectoryFailure(
+					DirectorySetting.SkyrimDirectory, skyrimDirectory,
+					new DirectoryFailureReason.SkyrimMissing(requiredVersion)),
+			SkyrimInstallationCheckResult.Missing => null,
+			SkyrimInstallationCheckResult.VersionMismatch(var detectedVersion, var requiredVersion) => new DirectoryFailure(
+				DirectorySetting.SkyrimDirectory, skyrimDirectory,
+				new DirectoryFailureReason.SkyrimVersionMismatch(detectedVersion, requiredVersion)),
+		};
+		if (failure is null)
+		{
+			return true;
+		}
+
+		failures.Add(failure);
+		return false;
 	}
 
 	private bool TryPrepareAppDataDirectory(string appDataDirectory, List<DirectoryFailure> failures)

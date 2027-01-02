@@ -374,6 +374,112 @@ public sealed class FeedValidatorTests
 		ModComponentDefaultChoice.NotInstall.Instance,
 	];
 
+	[Test]
+	public void Validate_LauncherWithSingleOrBothEditionDownloads_AcceptsFeed()
+	{
+		// Arrange
+		var standardOnly = With(launchers:
+			[Launcher("1.0.0", (nameof(LauncherEdition.Standard), "launcher-standard.exe"))]);
+		var communityOnly = With(launchers:
+			[Launcher("1.0.0", (nameof(LauncherEdition.Community), "launcher-community.exe"))]);
+		var both = With(launchers:
+		[
+			Launcher("1.0.0",
+				(nameof(LauncherEdition.Standard), "launcher-standard.exe"),
+				(nameof(LauncherEdition.Community), "launcher-community.exe")),
+		]);
+
+		// Act / Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(() => FeedValidator.Validate(standardOnly), Throws.Nothing);
+			Assert.That(() => FeedValidator.Validate(communityOnly), Throws.Nothing);
+			Assert.That(() => FeedValidator.Validate(both), Throws.Nothing);
+		});
+	}
+
+	[Test]
+	public void Validate_LauncherWithEmptyDownloads_RejectsFeed()
+	{
+		// Arrange
+		var feed = With(launchers:
+			[LauncherWithDownloads("1.0.0", new Dictionary<string, DownloadInfo>())]);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed), Throws.TypeOf<InvalidDataException>());
+	}
+
+	[Test]
+	public void Validate_LauncherWithNullDownloads_RejectsFeed()
+	{
+		// Arrange
+		var feed = With(launchers: [new LauncherFeedRelease { Version = new(1, 0, 0), Downloads = null! }]);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed), Throws.TypeOf<InvalidDataException>());
+	}
+
+	[TestCase("Other")]
+	[TestCase("standard")]
+	[TestCase("community")]
+	[TestCase("COMMUNITY")]
+	[TestCase("")]
+	[TestCase(" Standard")]
+	public void Validate_LauncherWithNoncanonicalEditionKey_RejectsFeed(string edition)
+	{
+		// Arrange
+		var feed = With(launchers: [Launcher("1.0.0", (edition, "launcher.exe"))]);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed), Throws.TypeOf<InvalidDataException>());
+	}
+
+	[Test]
+	public void Validate_LauncherWithNullEditionDownload_RejectsFeed()
+	{
+		// Arrange
+		var downloads = new Dictionary<string, DownloadInfo> { [nameof(LauncherEdition.Community)] = null! };
+		var feed = With(launchers: [LauncherWithDownloads("1.0.0", downloads)]);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed), Throws.TypeOf<InvalidDataException>());
+	}
+
+	[Test]
+	public void Validate_DuplicateLauncherVersions_RejectsFeed()
+	{
+		// Arrange
+		var feed = With(launchers:
+		[
+			Launcher("1.0.0", (nameof(LauncherEdition.Standard), "standard.exe")),
+			Launcher("1.0.0", (nameof(LauncherEdition.Community), "community.exe")),
+		]);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed), Throws.TypeOf<InvalidDataException>());
+	}
+
+	[Test]
+	public void Validate_LauncherWithoutVersion_RejectsFeed()
+	{
+		// Arrange
+		var downloads = new Dictionary<string, DownloadInfo>
+		{
+			[nameof(LauncherEdition.Standard)] = new() { S3Path = "launcher.exe" },
+		};
+		var feed = With(launchers: [new LauncherFeedRelease { Version = null!, Downloads = downloads }]);
+
+		// Act / Assert
+		Assert.That(() => FeedValidator.Validate(feed), Throws.TypeOf<InvalidDataException>());
+	}
+
+	private static LauncherFeedRelease Launcher(string version, params (string Edition, string Path)[] downloads) =>
+		LauncherWithDownloads(version,
+			downloads.ToDictionary(x => x.Edition, x => new DownloadInfo { S3Path = x.Path }, StringComparer.Ordinal));
+
+	private static LauncherFeedRelease LauncherWithDownloads(string version, IReadOnlyDictionary<string, DownloadInfo> downloads) =>
+		new() { Version = NuGetVersion.Parse(version), Downloads = downloads };
+
 	private static InstallAction.SelectChoices Choices(params string[] optionIds) =>
 		new(new LocalizedText { ["ru"] = "Title" },
 		[
@@ -424,9 +530,11 @@ public sealed class FeedValidatorTests
 			SevenZipDownloadInfo = new() { S3Path = "7z.zip" },
 			Modpacks = [],
 			ModpackChangelogs = [new ModpackChangelogFeedItem { Version = new(1, 0, 0), Path = Text("ModpackChangelog") }],
-			Launchers = [new LauncherFeedItem
+			Launchers = [new LauncherFeedRelease
 			{
-				Version = new(1, 0, 0), DownloadInfo = new() { S3Path = "launcher.zip" }, ChangelogPath = Text("LauncherChangelog"),
+				Version = new(1, 0, 0),
+				Downloads = new Dictionary<string, DownloadInfo> { [nameof(LauncherEdition.Standard)] = new() { S3Path = "launcher.zip" } },
+				ChangelogPath = Text("LauncherChangelog"),
 			}],
 			ModCategories = [new ModCategoryFeedData
 			{
@@ -495,16 +603,16 @@ public sealed class FeedValidatorTests
 		Title = new() { ["ru"] = "T" }, Description = new() { ["ru"] = "D" }, SupportedModpackVersion = VersionRange.Parse("[1.0.0,)"),
 	};
 
-	/// <summary>A valid feed with the given categories, mods and components replaced.</summary>
+	/// <summary>A valid feed with the given categories, mods, components and launchers replaced.</summary>
 	private static FeedData With(IReadOnlyList<ModCategoryFeedData>? categories = null, IReadOnlyList<ModFeedData>? mods = null,
-		IReadOnlyList<InstallComponent>? components = null)
+		IReadOnlyList<InstallComponent>? components = null, IReadOnlyList<LauncherFeedRelease>? launchers = null)
 	{
 		var feed = FeedWithModSteps();
 		return new FeedData
 		{
 			DefaultLanguage = feed.DefaultLanguage, SkyrimDownloadInfo = feed.SkyrimDownloadInfo,
 			SevenZipDownloadInfo = feed.SevenZipDownloadInfo, Modpacks = feed.Modpacks,
-			ModpackChangelogs = feed.ModpackChangelogs, Launchers = feed.Launchers,
+			ModpackChangelogs = feed.ModpackChangelogs, Launchers = launchers ?? feed.Launchers,
 			ModCategories = categories ?? feed.ModCategories, Mods = mods ?? feed.Mods,
 			InstallComponents = components ?? feed.InstallComponents,
 		};

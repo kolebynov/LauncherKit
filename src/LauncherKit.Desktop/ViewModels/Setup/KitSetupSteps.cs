@@ -46,10 +46,16 @@ public abstract class DirectorySetupStepViewModel : SetupStepViewModel
 	private Task Next() => TryApply(Directory.SelectedDirectory!) ? GoNext() : Task.CompletedTask;
 }
 
-public sealed record SetupError(Version DetectedSkyrimVersion, Version RequiredSkyrimVersion);
+/// <summary>
+/// Why the chosen Skyrim directory is rejected: <see cref="DetectedSkyrimVersion"/> is <see langword="null"/> when no
+/// SkyrimSE.exe was found, and <see cref="Edition"/> selects the edition's wording.
+/// </summary>
+public sealed record SetupError(Version? DetectedSkyrimVersion, Version RequiredSkyrimVersion,
+	LauncherEdition Edition = LauncherEdition.Standard);
 
 /// <summary>
-/// Chooses the Skyrim directory, an existing installation of the required version or a directory to install into.
+/// Chooses the Skyrim directory: for Standard an existing installation of the required version or a directory to
+/// install into; for Community only an existing installation of the required version.
 /// </summary>
 public partial class SkyrimDirectorySetupStepViewModel : DirectorySetupStepViewModel
 {
@@ -57,8 +63,9 @@ public partial class SkyrimDirectorySetupStepViewModel : DirectorySetupStepViewM
 	private readonly ISkyrimInstallationChecker _installationChecker;
 	private readonly IDirectoryPreparationService _directoryPreparation;
 	private readonly Version _requiredVersion;
+	private readonly LauncherEdition _edition;
 
-	/// <summary>Set when the chosen installation has another version; the step then stays.</summary>
+	/// <summary>Set when the chosen directory is rejected; the step then stays.</summary>
 	[ObservableProperty]
 	public partial SetupError? Error { get; private set; }
 
@@ -67,6 +74,7 @@ public partial class SkyrimDirectorySetupStepViewModel : DirectorySetupStepViewM
 		IDirectoryPreparationService directoryPreparation, IUiDispatcher dispatcher)
 		: base(new SkyrimDirectoryBrowserViewModel(installationChecker)
 		{
+			AppendSkyrimSuffix = product.Edition == LauncherEdition.Standard,
 			ConflictingDirectoryError = DirectoryConflictErrors.SkyrimDirectory,
 			SelectedDirectory = finder.FindSkyrimDirectory(),
 			ConflictingDirectory = context.Settings.App.AppDataDirectory,
@@ -76,6 +84,7 @@ public partial class SkyrimDirectorySetupStepViewModel : DirectorySetupStepViewM
 		_installationChecker = installationChecker;
 		_directoryPreparation = directoryPreparation;
 		_requiredVersion = Version.Parse(product.RequiredSkyrimVersion);
+		_edition = product.Edition;
 	}
 
 	protected override void OnShown()
@@ -87,10 +96,26 @@ public partial class SkyrimDirectorySetupStepViewModel : DirectorySetupStepViewM
 	protected override bool TryApply(string directory)
 	{
 		Error = null;
-		if (_installationChecker.CheckSkyrimDirectory(directory) is SkyrimDirectoryCheckResult.SkyrimDirectory(var version)
-		    && version != _requiredVersion)
+		if (_edition == LauncherEdition.Community)
 		{
-			Error = new SetupError(version, _requiredVersion);
+			SetupError? failure = _installationChecker.CheckSkyrimInstallation(directory) switch
+			{
+				SkyrimInstallationCheckResult.Installed => (SetupError?)null,
+				SkyrimInstallationCheckResult.Missing(var requiredVersion) =>
+					new SetupError(null, requiredVersion, _edition),
+				SkyrimInstallationCheckResult.VersionMismatch(var detectedVersion, var requiredVersion) =>
+					new SetupError(detectedVersion, requiredVersion, _edition),
+			};
+			if (failure is not null)
+			{
+				Error = failure;
+				return false;
+			}
+		}
+		else if (_installationChecker.CheckSkyrimDirectory(directory) is SkyrimDirectoryCheckResult.SkyrimDirectory(var version)
+		         && version != _requiredVersion)
+		{
+			Error = new SetupError(version, _requiredVersion, _edition);
 			return false;
 		}
 

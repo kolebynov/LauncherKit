@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Globalization;
 using System.Text;
 using NuGet.Versioning;
+using LauncherKit.Infrastructure;
 
 namespace LauncherKit.FeedEditor.Feed;
 
@@ -31,6 +32,15 @@ public static class FeedRules
 			: "Недопустимый путь: нужен путь относительно корня бакета без абсолютных и сетевых путей, «..», «\\», «?», «#» и экранированных разделителей.";
 
 	public static readonly Func<string?, string?> Language = ValidateLanguage;
+
+	/// <summary>Canonical edition keys of a launcher's downloads map, in display order.</summary>
+	public static readonly IReadOnlyList<string> LauncherEditions =
+		[nameof(LauncherEdition.Standard), nameof(LauncherEdition.Community)];
+
+	public static readonly Func<string?, string?> LauncherEditionKey =
+		value => value is not null && LauncherEditions.Contains(value, StringComparer.Ordinal)
+			? null
+			: $"Издание должно быть {nameof(LauncherEdition.Standard)} или {nameof(LauncherEdition.Community)}.";
 
 	private static string? ValidateLanguage(string? value)
 	{

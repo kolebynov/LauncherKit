@@ -53,6 +53,49 @@ public sealed class LauncherProductOptionsTests
 	}
 
 	[Test]
+	public void Builder_Build_WithoutEditionSet_DefaultsToStandard()
+	{
+		var product = new LauncherProductOptions.Builder
+		{
+			SkyrimDataDirectoryName = ".ExampleLauncher",
+			LocalDatabaseFileName = "example-local.db",
+			OAuthTokenEntropy = "ExampleLauncher.OAuthToken",
+			EnvironmentVariablePrefix = "EXAMPLE_LAUNCHER_",
+			AppExecutableName = "ExampleLauncher.exe",
+			DisplayName = "Example Modpack",
+			UserAgentProduct = "ExampleLauncher",
+			ModOrganizerDirectoryName = "Example MO",
+			ModpackProfileName = "Example",
+			ModpackVersionFile = "Example MO/mods/Example/version.txt",
+			UserModsSeparator = "USER MODS",
+			RequiredSkyrimVersion = "1.5.97.0",
+			RegistryKey = @"HKEY_CURRENT_USER\Software\Example\Example Launcher",
+			Version = "1.0.0",
+		}.Build();
+
+		Assert.That(product.Edition, Is.EqualTo(LauncherEdition.Standard));
+	}
+
+	[Test]
+	public void Builder_Build_CommunityEdition_PreservesEdition()
+	{
+		var product = ProductTestSupport.CreateProduct(edition: LauncherEdition.Community);
+		Assert.That(product.Edition, Is.EqualTo(LauncherEdition.Community));
+	}
+
+	[Test]
+	public void Builder_Build_UndefinedEdition_ThrowsArgumentExceptionNamingEdition()
+	{
+		var exception = Assert.Throws<ArgumentException>(() =>
+			ProductTestSupport.CreateBuilder(edition: (LauncherEdition)999).Build());
+		Assert.Multiple(() =>
+		{
+			Assert.That(exception?.ParamName, Is.EqualTo(nameof(LauncherProductOptions.Edition)));
+			Assert.That(exception?.Message, Does.Contain(nameof(LauncherProductOptions.Edition)));
+		});
+	}
+
+	[Test]
 	public void InstallationPaths_UseIndependentIdentities_WithoutChangingGenericStoragePaths()
 	{
 		var settings = new AppSettings { AppDataDirectory = @"C:\DownloadsRoot", SkyrimDirectory = @"C:\Game" };

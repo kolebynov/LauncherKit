@@ -1,4 +1,6 @@
+using LauncherKit.Core.Utils;
 using LauncherKit.Desktop.ViewModels;
+using LauncherKit.Infrastructure;
 using LauncherKit.TestSupport;
 
 namespace LauncherKit.Desktop.Tests.ViewModels;
@@ -173,5 +175,46 @@ public sealed class SkyrimDirectoryBrowserViewModelTests
 
 		// Assert
 		Assert.That(sut.HasErrors, Is.False);
+	}
+
+	[Test]
+	public void SelectDirectory_StandardNonSkyrimDirectory_AppendsSkyrimFolder()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var directory = temp.CreateDirectory("Games");
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.Setup(x => x.CheckSkyrimDirectory(directory))
+			.Returns(SkyrimDirectoryCheckResult.NotSkyrimDirectory.Instance);
+		var sut = new SkyrimDirectoryBrowserViewModel(mocker.Get<ISkyrimInstallationChecker>());
+
+		// Act
+		sut.SelectDirectory(directory);
+
+		// Assert
+		Assert.That(sut.SelectedDirectory, Is.EqualTo(Path.Combine(directory, "Skyrim")));
+	}
+
+	[Test]
+	public void SelectDirectory_CommunityNonSkyrimDirectory_KeepsSelectedDirectory()
+	{
+		// Arrange
+		using var temp = new TempDirectory();
+		var directory = temp.CreateDirectory("Games");
+		var mocker = new AutoMocker(MockBehavior.Strict);
+		mocker.GetMock<ISkyrimInstallationChecker>()
+			.Setup(x => x.CheckSkyrimDirectory(directory))
+			.Returns(SkyrimDirectoryCheckResult.NotSkyrimDirectory.Instance);
+		var sut = new SkyrimDirectoryBrowserViewModel(mocker.Get<ISkyrimInstallationChecker>())
+		{
+			AppendSkyrimSuffix = false,
+		};
+
+		// Act
+		sut.SelectDirectory(directory);
+
+		// Assert
+		Assert.That(sut.SelectedDirectory, Is.EqualTo(directory));
 	}
 }

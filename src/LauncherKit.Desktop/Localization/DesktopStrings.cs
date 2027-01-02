@@ -27,6 +27,9 @@ public sealed class DesktopStrings
 	public const string DirectoryNotWritable = nameof(DirectoryNotWritable);
 	public const string DirectoryRequired = nameof(DirectoryRequired);
 	public const string DirectorySkyrimConflict = nameof(DirectorySkyrimConflict);
+	public const string DirectorySkyrimNotFound = nameof(DirectorySkyrimNotFound);
+	public const string DirectorySkyrimTitle = nameof(DirectorySkyrimTitle);
+	public const string DirectorySkyrimVersionMismatch = nameof(DirectorySkyrimVersionMismatch);
 	public const string DiscordDeveloper = nameof(DiscordDeveloper);
 	public const string DiscordMember = nameof(DiscordMember);
 	public const string DiscordNotMember = nameof(DiscordNotMember);
@@ -50,6 +53,8 @@ public sealed class DesktopStrings
 	public const string ExceptionOAuthPort = nameof(ExceptionOAuthPort);
 	public const string ExceptionStoredFileAccessDenied = nameof(ExceptionStoredFileAccessDenied);
 	public const string ExceptionStoredFileInUse = nameof(ExceptionStoredFileInUse);
+	public const string ExceptionSkyrimNotInstalled = nameof(ExceptionSkyrimNotInstalled);
+	public const string ExceptionSkyrimVersionMismatch = nameof(ExceptionSkyrimVersionMismatch);
 	public const string ExceptionUnknown = nameof(ExceptionUnknown);
 	public const string ExceptionUnsupportedMod = nameof(ExceptionUnsupportedMod);
 	public const string ExtraDownloadSize = nameof(ExtraDownloadSize);
@@ -150,5 +155,7 @@ public sealed class DesktopStrings
 	public const string DirectoryUnavailableTitle = nameof(DirectoryUnavailableTitle);
 	public const string DirectoryUnavailableMessage = nameof(DirectoryUnavailableMessage);
 	public const string ComponentModOptionDescription = nameof(ComponentModOptionDescription);
+	public const string SetupSkyrimNotFound = nameof(SetupSkyrimNotFound);
+	public const string SetupSkyrimVersionMismatch = nameof(SetupSkyrimVersionMismatch);
 	public const string SetupUnsupportedVersion = nameof(SetupUnsupportedVersion);
 }

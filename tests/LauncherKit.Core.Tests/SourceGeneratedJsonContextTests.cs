@@ -42,6 +42,39 @@ public sealed class SourceGeneratedJsonContextTests
 	}
 
 	[Test]
+	public void FeedData_ConvertedRealFeed_ReadsLauncherEditionDownloads()
+	{
+		// Arrange
+		var feedJson = ReadFixture("feedV13.json");
+		var launcherNodes = JsonNode.Parse(feedJson)!["Launchers"]!.AsArray();
+
+		// Act
+		var feed = JsonSerializer.Deserialize(feedJson, SourceGeneratedJsonContext.Default.FeedData)!;
+
+		// Assert
+		var count = Math.Min(feed.Launchers.Count, launcherNodes.Count);
+		Assert.Multiple(() =>
+		{
+			Assert.That(feed.Launchers, Has.Count.EqualTo(launcherNodes.Count));
+			for (var index = 0; index < count; index++)
+			{
+				var expectedDownloads = launcherNodes[index]!["Downloads"]!.AsObject();
+				var actualDownloads = feed.Launchers[index].Downloads;
+				Assert.That(actualDownloads.Keys, Is.EquivalentTo(expectedDownloads.Select(x => x.Key)));
+				foreach (var (edition, expectedDownload) in expectedDownloads)
+				{
+					Assert.That(actualDownloads.TryGetValue(edition, out var actualDownload), Is.True);
+					if (actualDownload is not null)
+					{
+						Assert.That(actualDownload.S3Path,
+							Is.EqualTo(expectedDownload!["S3Path"]!.GetValue<string>()));
+					}
+				}
+			}
+		});
+	}
+
+	[Test]
 	public void FeedData_ScreenshotPaths_ReadsOptionalOrderedListAndWritesItBack()
 	{
 		// Arrange

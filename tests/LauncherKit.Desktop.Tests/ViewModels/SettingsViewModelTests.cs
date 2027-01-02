@@ -91,6 +91,52 @@ public sealed class SettingsViewModelTests
 	}
 
 	[Test]
+	public async Task SaveSettings_SkyrimInstallationRejected_KeepsEditsAndPreviousSettings()
+	{
+		// Arrange
+		using var skyrim = new TempDirectory();
+		using var appData = new TempDirectory();
+		var settings = new AllSettings
+		{
+			App = new AppSettings { SkyrimDirectory = skyrim.Path, AppDataDirectory = appData.Path, Language = "ru" },
+			Download = new DownloadSettings { FileStoragePeriod = FileStoragePeriod.Week },
+			Window = new WindowSettings(),
+		};
+		var selectedSkyrim = skyrim.Combine("Skyrim");
+		var mocker = CreateMocker();
+		mocker.GetMock<ISettingsService>().Setup(x => x.GetSettings()).Returns(settings);
+		mocker.GetMock<IDirectoryPreparationService>()
+			.Setup(x => x.PrepareChosenDirectories(selectedSkyrim, appData.Path))
+			.Returns(new DirectoryPreparationResult.Failed(
+			[
+				new DirectoryFailure(DirectorySetting.SkyrimDirectory, selectedSkyrim,
+					new DirectoryFailureReason.SkyrimVersionMismatch(new Version(1, 6, 1170, 0),
+						new Version(1, 5, 97, 0))),
+			]));
+		var sut = CreateSettings(mocker);
+		using var activation = await sut.Activator.Activate(CancellationToken.None);
+		sut.SkyrimDirectoryBrowserViewModel.SelectedDirectory = selectedSkyrim;
+		sut.Language = "en";
+		sut.FileStoragePeriod = FileStoragePeriod.Month;
+
+		// Act
+		await sut.SaveSettingsCommand.ExecuteAsync(null);
+
+		// Assert
+		Assert.Multiple(() =>
+		{
+			Assert.That(settings.App.SkyrimDirectory, Is.EqualTo(skyrim.Path));
+			Assert.That(settings.App.Language, Is.EqualTo("ru"));
+			Assert.That(settings.Download.FileStoragePeriod, Is.EqualTo(FileStoragePeriod.Week));
+			Assert.That(sut.SkyrimDirectoryBrowserViewModel.SelectedDirectory, Is.EqualTo(selectedSkyrim));
+			Assert.That(sut.Language, Is.EqualTo("en"));
+			Assert.That(sut.HaveUnsavedChanges, Is.True);
+		});
+		mocker.GetMock<ISettingsService>()
+			.Verify(x => x.ModifySettings(It.IsAny<Func<AllSettings, ValueTask>>()), Times.Never);
+	}
+
+	[Test]
 	public async Task HaveUnsavedChanges_EditRevertAndSave_NotifiesDirtyThenClean()
 	{
 		// Arrange
