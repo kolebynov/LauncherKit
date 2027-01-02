@@ -312,6 +312,24 @@ public sealed class ModCardViewModelTests
 	}
 
 	[Test]
+	public void InstallRequiresNewGame_UpdateOnly_ShowsWarningOnlyWhileUpdateIsOffered()
+	{
+		using var context = new CardContext();
+		var mod = Mod("Example");
+		var sut = context.Card(mod);
+		Assert.That(sut.InstallRequiresNewGame, Is.False);
+
+		context.States[mod] = ModInstallState.Installed(isUpdateAvailable: true, isUninstallSupported: true, updateRequiresNewGame: true);
+		context.Queue(QueuedInstallation.Modpack.Instance);
+		Assert.That(sut.InstallRequiresNewGame, Is.True);
+		Assert.That(sut.UninstallRequiresNewGame, Is.False);
+
+		context.States[mod] = ModInstallState.Installed(isUpdateAvailable: false, isUninstallSupported: true);
+		context.Queue(QueuedInstallation.Modpack.Instance);
+		Assert.That(sut.InstallRequiresNewGame, Is.False);
+	}
+
+	[Test]
 	public void DescriptionUri_AndActionFacts_AreExposedWithoutUiRequests()
 	{
 		using var context = new CardContext();

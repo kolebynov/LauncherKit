@@ -20,7 +20,7 @@ public partial class ModUpgradesConfirmationViewModel : ViewModelBase
 
 	public IReadOnlyList<ModUpgradeFact> Upgrades { get; }
 
-	/// <summary>Display names of the dependencies installed for the first time that require a new game.</summary>
+	/// <summary>Display names of dependencies whose installation or update requires a new game.</summary>
 	public IReadOnlyList<string> NewGameModNames { get; }
 
 	public ModUpgradesConfirmationViewModel(ModUpgradesConfirmation confirmation)

@@ -74,7 +74,7 @@ public sealed record ModUpgrade(ModFeedData Mod, NuGetVersion InstalledVersion, 
 
 /// <summary>
 /// Asks whether installing <see cref="RequestedMod"/> may update the installed <see cref="Upgrades"/> and install
-/// <see cref="NewGameInstalls"/>, mods installed for the first time that require a new game; completes with
+/// <see cref="NewGameInstalls"/>, mods whose installation or update requires a new game; completes with
 /// <see langword="true"/> to continue and <see langword="false"/> to install nothing.
 /// </summary>
 public sealed class ModUpgradesConfirmation : BaseAsyncResult<bool>
@@ -83,7 +83,7 @@ public sealed class ModUpgradesConfirmation : BaseAsyncResult<bool>
 
 	public IReadOnlyList<ModUpgrade> Upgrades { get; }
 
-	/// <summary>The dependencies installed for the first time with <see cref="ModFeedData.RequiresNewGame"/>.</summary>
+	/// <summary>Dependencies whose installation or update requires a new game.</summary>
 	public IReadOnlyList<ModFeedData> NewGameInstalls { get; }
 
 	public ModUpgradesConfirmation(ModFeedData requestedMod, IReadOnlyList<ModUpgrade> upgrades,

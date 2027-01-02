@@ -73,7 +73,7 @@ public sealed partial class ModCardViewModel : BaseActivatableViewModel
 	/// <summary>Feed-relative screenshot image paths shown in the mod's gallery, in display order; <see langword="null"/> when none.</summary>
 	public IReadOnlyList<string>? ScreenshotPaths { get; }
 
-	public bool InstallRequiresNewGame => _mod.RequiresNewGame && !IsInstalled;
+	public bool InstallRequiresNewGame { get; private set; }
 	public bool UninstallRequiresNewGame => _mod.RequiresNewGame;
 
 	/// <param name="mod">The card's mod.</param>
@@ -139,10 +139,11 @@ public sealed partial class ModCardViewModel : BaseActivatableViewModel
 		IsInstalled = state.IsInstalled;
 		IsUpdateAvailable = state.IsUpdateAvailable;
 		IsUninstallSupported = state.IsUninstallSupported;
-		OnPropertyChanged(nameof(InstallRequiresNewGame));
 
 		var modpackVersion = _modpackVersionProvider.InstalledModpackVersion;
 		_availableItem = modpackVersion != null ? _mod.FindLatestSupportedItem(modpackVersion) : null;
+		InstallRequiresNewGame = IsInstalled ? state.UpdateRequiresNewGame : _mod.RequiresNewGame;
+		OnPropertyChanged(nameof(InstallRequiresNewGame));
 		var queued = _installations.QueuedInstallations;
 		_isModpackQueued = queued.Any(x => x is QueuedInstallation.Modpack);
 		_isModQueued = queued.Any(x => x is QueuedInstallation.ModInstall(var m) && m.Name == _mod.Name ||

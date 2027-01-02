@@ -138,6 +138,9 @@ public sealed class ModItemModel : FeedEntity
 	/// <summary>The launcher offers to uninstall this version, rolling back its rollbackable steps.</summary>
 	[Description("Offer uninstall for this release and its patches (default false). Only steps marked CanRollback are reversed.")]
 	public bool SupportsUninstall { get; set; }
+
+	[Description("Warn when updating from another release to this release. Excludes patch-only updates, first installation and removal.")]
+	public bool RequiresNewGameOnUpdate { get; set; }
 }
 
 /// <summary>The launcher's <c>ModDependency</c> closed hierarchy, written with <c>$type</c> first.</summary>
