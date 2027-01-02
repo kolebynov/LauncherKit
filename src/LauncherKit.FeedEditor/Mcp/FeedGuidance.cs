@@ -177,6 +177,12 @@ internal sealed class FeedGuidance
 			A patch-only update applies just the missing patches in ascending version order, without reinstalling the base.
 			A move to a new base version rolls back and removes the old mod before installing the new one.
 
+			Set `RequiresNewGameOnUpdate` on a **base mod version** (`Mods[].Items[]`) to warn players who update
+			from another base version, including when the mod is updated as a dependency. It defaults to false.
+			Only the target release counts: if 2.0 requires a new game and 3.0 does too, flag both so players who
+			jump from 1.0 to 3.0 see the warning. Patch-only updates never trigger it. For first installation and
+			removal, set `RequiresNewGame` on the mod itself (`Mods[]`).
+
 			## Decide whether uninstall is safe
 
 			`SupportsUninstall` on the base mod version offers uninstall for that version and its patches. It defaults to
